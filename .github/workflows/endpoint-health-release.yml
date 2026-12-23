@@ -27,8 +27,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Tag, manifest and crate versions agree
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          $tag = '${{ github.ref_name }}'
+          $tag = $env:TAG
           if ($tag -cnotmatch '^endpoint-health-v(\d+\.\d+\.\d+(-broken\.\d+)?)$') {
             throw "bad tag '$tag': expected endpoint-health-vX.Y.Z or endpoint-health-vX.Y.Z-broken.N"
           }
@@ -42,20 +44,21 @@ jobs:
           # a normal tag must have no pre-release part at all.
           "TAG_VERSION=$ver" >> $env:GITHUB_ENV
           "BROKEN=$($broken.ToString().ToLower())" >> $env:GITHUB_ENV
-          "CARGO_FEATURES=$(if ($broken) { '--features broken' } else { '' })" >> $env:GITHUB_ENV
 
       - name: Only the -broken tag may enable the broken feature
         run: |
-          # The only cargo command line is the Build step's single `run: cargo ...`
-          # line; its features come from CARGO_FEATURES, which only a -broken tag sets.
-          $cargo = @(Get-Content ../.github/workflows/endpoint-health-release.yml | Where-Object { $_ -match '^\s+run:\s+cargo\b' })
+          # The only cargo command line is the Build step's single `cargo ...` line;
+          # its features come from an argument array that only a -broken tag fills.
+          $cargo = @(Get-Content ../.github/workflows/endpoint-health-release.yml | Where-Object { $_ -match '^\s+(run:\s+)?cargo\b' })
           if ($cargo.Count -ne 1) { throw "expected exactly one cargo command line, found $($cargo.Count)" }
           if ($cargo[0] -match 'broken') { throw "the cargo command line names the broken feature: $($cargo[0])" }
-          if ($env:BROKEN -ne 'true' -and $env:CARGO_FEATURES) { throw 'CARGO_FEATURES is set on a normal tag' }
           if ($env:BROKEN -ne 'true' -and ($env:CARGO_BUILD_FEATURES -or $env:CARGO_ENCODED_RUSTFLAGS -match 'broken')) { throw 'ambient cargo settings mention broken' }
 
       - name: Build
-        run: cargo build --release -j 2 $env:CARGO_FEATURES
+        run: |
+          $f = @()
+          if ($env:BROKEN -eq 'true') { $f = '--features', 'broken' }
+          cargo build --release --locked -j 2 @f
 
       - name: Behaviour check, no pipe client for 2 s
         run: |
@@ -104,10 +107,15 @@ jobs:
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
           $extra = if ($env:BROKEN -eq 'true') { @('--prerelease') } else { @() }
-          gh release create '${{ github.ref_name }}' target/release/endpoint-health.exe `
+          gh release create $env:TAG target/release/endpoint-health.exe `
             --draft --verify-tag --latest=false @extra `
-            --title '${{ github.ref_name }}' `
+            --title $env:TAG `
             --notes 'Draft built and signed by CI. The owner publishes it with scripts/publish.ps1.'
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
+
+      - name: Remove the signing key file
+        if: always()
+        run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'eh-signing.pfx')
