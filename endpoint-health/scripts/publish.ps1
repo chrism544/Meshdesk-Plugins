@@ -67,9 +67,11 @@ function Get-DraftExe {
 function Get-PreviousFeed {
     # The current feed as a hashtable, or $null when the feed release is not there yet.
     param([string]$Work)
+    $script:FeedReleaseExists = $false
     if ($LocalDir) {
         $p = Join-Path $LocalDir 'feed\feed.json'
         if (-not (Test-Path $p)) { return $null }
+        $script:FeedReleaseExists = $true
         return Get-Content -LiteralPath $p -Raw | ConvertFrom-Json -AsHashtable
     }
     $view = & gh release view $FeedTag -R $Repo 2>&1 | ForEach-Object { "$_" }
@@ -77,6 +79,11 @@ function Get-PreviousFeed {
         if (($view -join ' ') -match 'release not found') { return $null }
         throw "gh release view $FeedTag failed: $($view -join ' ')"
     }
+    $script:FeedReleaseExists = $true
+    # A feed release with no feed.json (an earlier run stopped halfway) is an empty previous feed.
+    $names = & gh release view $FeedTag -R $Repo --json assets -q '.assets[].name' 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) { throw "gh release view $FeedTag assets failed: $($names -join ' ')" }
+    if (-not (Test-HasFeedAsset $names)) { Write-Warning "$FeedTag has no feed.json: starting from an empty feed"; return $null }
     $dir = Join-Path $Work 'prev'
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     Invoke-Gh @('release', 'download', $FeedTag, '-R', $Repo, '-p', 'feed.json', '-D', $dir, '--clobber') | Out-Null
@@ -90,7 +97,7 @@ function Publish-VersionRelease {
         Copy-Item -LiteralPath $Zip -Destination (Join-Path $LocalDir 'published') -Force
         return
     }
-    Invoke-Gh @('release', 'upload', $ReleaseTag, $Zip, '-R', $Repo) | Out-Null
+    Invoke-Gh @('release', 'upload', $ReleaseTag, $Zip, '-R', $Repo, '--clobber') | Out-Null
     Invoke-Gh @('release', 'edit', $ReleaseTag, '-R', $Repo, '--draft=false', '--latest=false') | Out-Null
 }
 
@@ -162,12 +169,24 @@ $manifest = Get-Content -LiteralPath (Join-Path $Root 'package\manifest.json') -
 if ($manifest.version -ne $ver) { throw "manifest version $($manifest.version) is not $ver" }
 $cargoVer = (Select-String -Path (Join-Path $Root 'helper\Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 if ($cargoVer -ne $ver) { throw "helper crate version $cargoVer is not $ver" }
-if ($manifest.publisher_key_id -replace '^sha256:', '' -ne ($pub.KeyId -replace '^sha256:', '')) {
-    throw "manifest publisher_key_id $($manifest.publisher_key_id) is not this key's id $($pub.KeyId)"
-}
 $manifestPins = @($manifest.local_helper.signer_spki_sha256)
 if ((($manifestPins | Sort-Object) -join ',') -ne (($pins | Sort-Object) -join ',')) {
     throw 'manifest local_helper.signer_spki_sha256 differs from signing/pins.txt'
+}
+
+# 0. the package is built from this working tree, so it must be the tagged commit, clean.
+# Skipped only for the -LocalDir dry run (its scratch copy is not a git clone).
+if ($LocalDir) { Write-Warning '0. source checks skipped (-LocalDir dry run only)' }
+else {
+    $head = (& git -C $Root rev-parse HEAD 2>&1 | ForEach-Object { "$_" }) -join ''
+    if ($LASTEXITCODE -ne 0) { throw "git rev-parse HEAD failed: $head" }
+    $tagCommit = (& git -C $Root rev-parse --verify --quiet "$Tag^{commit}" 2>$null | ForEach-Object { "$_" }) -join ''
+    if ($LASTEXITCODE -ne 0) { $tagCommit = '' }
+    $porcelain = @(& git -C $Root status --porcelain -- . 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { throw "git status failed: $($porcelain -join ' ')" }
+    $problem = Get-SourceProblem -Tag $Tag -Head $head -TagCommit $tagCommit -Porcelain $porcelain
+    if ($problem) { throw "refusing to publish: $problem" }
+    Write-Host "0. source is $Tag at $head, clean"
 }
 
 # 1. the draft's exe
@@ -208,6 +227,6 @@ Write-Host "5-7. feed sequence $($feed.sequence) signed and checked"
 
 # 8. publish: version release first, then the feed
 Publish-VersionRelease -ReleaseTag $Tag -Zip $zip
-Publish-Feed -FeedPath $files.Feed -SigPath $files.Sig -FirstTime ($null -eq $prev)
+Publish-Feed -FeedPath $files.Feed -SigPath $files.Sig -FirstTime (-not $script:FeedReleaseExists)
 Write-Host "8. published $Tag and feed sequence $($feed.sequence)"
 Remove-Item -Recurse -Force $work

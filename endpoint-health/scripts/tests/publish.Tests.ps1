@@ -100,3 +100,31 @@ Describe 'Read-Pins' {
         Remove-Item $script:pinFile
     }
 }
+
+Describe 'Get-SourceProblem' {
+    $c1 = 'a' * 40; $c2 = 'b' * 40
+    It 'accepts HEAD at the tag with a clean tree' {
+        (Get-SourceProblem -Tag 't' -Head $c1 -TagCommit $c1 -Porcelain @()) | Should Be $null
+        (Get-SourceProblem -Tag 't' -Head $c1 -TagCommit $c1 -Porcelain @('', $null)) | Should Be $null
+    }
+    It 'refuses a missing tag' {
+        (Get-SourceProblem -Tag 't' -Head $c1 -TagCommit '' -Porcelain @()) | Should Match 'does not exist'
+    }
+    It 'refuses HEAD away from the tag' {
+        (Get-SourceProblem -Tag 't' -Head $c1 -TagCommit $c2 -Porcelain @()) | Should Match 'not the commit of t'
+    }
+    It 'refuses uncommitted changes' {
+        (Get-SourceProblem -Tag 't' -Head $c1 -TagCommit $c1 -Porcelain @(' M helper/src/main.rs')) | Should Match 'uncommitted changes:  M helper'
+    }
+}
+
+Describe 'Test-HasFeedAsset' {
+    It 'treats a feed release without feed.json as having no feed' {
+        (Test-HasFeedAsset @()) | Should Be $false
+        (Test-HasFeedAsset @('feed.json.sig')) | Should Be $false
+        (Test-HasFeedAsset @('feed.json.sig', 'feed.json')) | Should Be $true
+    }
+    It 'gives sequence 1 when the previous feed is empty' {
+        (Make $null).sequence | Should Be 1
+    }
+}

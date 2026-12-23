@@ -114,4 +114,21 @@ function ConvertTo-FeedJson {
     process { $Feed | ConvertTo-Json -Depth 10 -Compress }
 }
 
-Export-ModuleMember -Function Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson
+function Get-SourceProblem {
+    # Why the working tree is not exactly the tagged commit, or $null when it is.
+    # The package is built from the tree, so it must equal what CI built.
+    param([string]$Tag, [string]$Head, [string]$TagCommit, [string[]]$Porcelain)
+    if (-not $TagCommit) { return "tag $Tag does not exist in this clone (git fetch --tags)" }
+    if ($Head -ne $TagCommit) { return "HEAD ($Head) is not the commit of $Tag ($TagCommit): check out the tag first" }
+    $dirty = @($Porcelain | Where-Object { $_ })
+    if ($dirty.Count -gt 0) { return "endpoint-health/ has uncommitted changes: $($dirty -join '; ')" }
+    $null
+}
+
+function Test-HasFeedAsset {
+    # $true when the asset names (from `gh release view --json assets`) include feed.json.
+    param([string[]]$AssetNames)
+    @($AssetNames) -contains 'feed.json'
+}
+
+Export-ModuleMember -Function Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson, Get-SourceProblem, Test-HasFeedAsset

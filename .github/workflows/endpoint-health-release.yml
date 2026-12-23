@@ -12,6 +12,7 @@ permissions:
 jobs:
   release:
     runs-on: [self-hosted, windows]
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -25,6 +26,8 @@ jobs:
       TIMESTAMP_URL: http://timestamp.digicert.com
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Tag, manifest and crate versions agree
         env:
@@ -52,7 +55,7 @@ jobs:
           $cargo = @(Get-Content ../.github/workflows/endpoint-health-release.yml | Where-Object { $_ -match '^\s+(run:\s+)?cargo\b' })
           if ($cargo.Count -ne 1) { throw "expected exactly one cargo command line, found $($cargo.Count)" }
           if ($cargo[0] -match 'broken') { throw "the cargo command line names the broken feature: $($cargo[0])" }
-          if ($env:BROKEN -ne 'true' -and ($env:CARGO_BUILD_FEATURES -or $env:CARGO_ENCODED_RUSTFLAGS -match 'broken')) { throw 'ambient cargo settings mention broken' }
+          if ($env:BROKEN -ne 'true' -and ($env:RUSTFLAGS -match 'broken' -or $env:CARGO_ENCODED_RUSTFLAGS -match 'broken')) { throw 'ambient cargo settings mention broken' }
 
       - name: Build
         run: |
@@ -63,18 +66,27 @@ jobs:
       - name: Behaviour check, no pipe client for 2 s
         run: |
           $exe = (Resolve-Path target/release/endpoint-health.exe).Path
-          $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+          # Never touch the runner user's real data: serve mode gets a fresh data folder.
+          $fresh = Join-Path $env:RUNNER_TEMP ("eh-behaviour-" + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path "$fresh\local", "$fresh\roaming" | Out-Null
+          $oldLocal = $env:LOCALAPPDATA; $oldRoaming = $env:APPDATA
+          $env:LOCALAPPDATA = "$fresh\local"; $env:APPDATA = "$fresh\roaming"
+          try { $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden }
+          finally { $env:LOCALAPPDATA = $oldLocal; $env:APPDATA = $oldRoaming }
           try {
             Start-Sleep -Seconds 2
             if ($env:BROKEN -eq 'true') {
               if (-not $p.HasExited -or $p.ExitCode -ne 3) { throw 'a broken build must exit 3 at once' }
             }
-            else {
-              if ($p.HasExited) { throw "a normal build exited (code $($p.ExitCode)) instead of serving: is the broken feature enabled?" }
+            elseif ($p.HasExited) {
+              if ($p.ExitCode -eq 3) { throw 'a normal build exited 3: the broken feature is enabled' }
+              if ($p.ExitCode -eq 0) { throw 'singleton held by another endpoint-health instance on this runner (exit 0 at once); stop it and rerun' }
+              throw "a normal build exited (code $($p.ExitCode)) instead of serving"
             }
           }
           finally {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            Remove-Item -Recurse -Force $fresh -ErrorAction SilentlyContinue
           }
 
       - name: Sign

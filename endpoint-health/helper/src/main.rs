@@ -123,6 +123,64 @@ fn serve() -> Result<u8, String> {
     }
 }
 
+/// Log file size past which it is truncated before the next line is appended.
+const LOG_CAP: u64 = 64 * 1024;
+
+/// `YYYY-MM-DDTHH:MM:SSZ` for seconds since the Unix epoch (proleptic Gregorian).
+fn iso_utc(secs: u64) -> String {
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Howard Hinnant's civil_from_days, for days since 1970-01-01.
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// Append `<UTC time> serve failed: <error>` to `<dir>\helper.log`. Errors writing
+/// the log are ignored; a file over 64 KiB is truncated first.
+fn log_serve_failure(dir: &std::path::Path, secs: u64, error: &str) {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(dir);
+    let path = dir.join("helper.log");
+    let big = std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_CAP);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true);
+    if big {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    let line = format!(
+        "{} serve failed: {}\n",
+        iso_utc(secs),
+        error.replace(['\r', '\n'], " ")
+    );
+    if let Ok(mut f) = opts.open(&path) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+fn serve_or_log() -> u8 {
+    serve().unwrap_or_else(|e| {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        log_serve_failure(&data_dir(), secs, &e);
+        fail("serve", e)
+    })
+}
+
 fn fail(what: &str, e: impl std::fmt::Display) -> u8 {
     eprintln!("endpoint-health: {what}: {e}");
     1
@@ -135,7 +193,7 @@ fn run(mode: Mode) -> u8 {
             eprintln!("{USAGE}");
             2
         }
-        Mode::Serve => serve().unwrap_or_else(|e| fail("serve", e)),
+        Mode::Serve => serve_or_log(),
         Mode::InstallInto(dir) => {
             attach_parent_console();
             install_into(&dir).map_or_else(|e| fail("install", e), |()| 0)
@@ -187,6 +245,23 @@ mod tests {
         ] {
             assert_eq!(p(bad), Mode::Usage, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn serve_failure_log_appends_and_caps() {
+        let dir = std::env::temp_dir().join(format!("eh-log-{}", uuid::Uuid::new_v4()));
+        log_serve_failure(&dir, 1_767_225_600, "boom\nsecond");
+        log_serve_failure(&dir, 0, "again");
+        let text = std::fs::read_to_string(dir.join("helper.log")).unwrap();
+        assert_eq!(
+            text,
+            "2026-01-01T00:00:00Z serve failed: boom second\n1970-01-01T00:00:00Z serve failed: again\n"
+        );
+        std::fs::write(dir.join("helper.log"), vec![b'x'; 65 * 1024]).unwrap();
+        log_serve_failure(&dir, 86_400, "after cap");
+        let text = std::fs::read_to_string(dir.join("helper.log")).unwrap();
+        assert_eq!(text, "1970-01-02T00:00:00Z serve failed: after cap\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

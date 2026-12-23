@@ -11,9 +11,9 @@ Its public half is `publisher_key_id` in `package/manifest.json`.
 
 ## Release flow
 
-1. Bump the version in `package/manifest.json` and `helper/Cargo.toml` (they must match), merge.
+1. Bump the version in `package/manifest.json` and `helper/Cargo.toml` (they must match), refresh and commit `Cargo.lock` with the bump (CI builds with `--locked`), merge.
 2. Push the tag `endpoint-health-v<version>` (for the failed-activation proof only: `endpoint-health-v<version>-broken.<N>`, with the same pre-release in both files). The `endpoint-health-release` workflow builds, signs, verifies the pin in `pins.txt` and creates a **draft** release with `endpoint-health.exe`.
-3. On the owner's machine, with the offline key and a `plugin-sign` built from the MeshDesk tag in use:
+3. On the owner's machine, with the tag checked out and `endpoint-health/` clean (`publish.ps1` refuses otherwise, since it packages the working tree), with the offline key and a `plugin-sign` built from the MeshDesk tag in use:
 
        pwsh scripts/publish.ps1 -Tag endpoint-health-v1.0.0 -Key <path\to\publisher.key> -PluginSign <path\to\plugin-sign.exe>
 
@@ -27,7 +27,7 @@ The `.sig` and `.json` uploads are not atomic. A client that fetches in between 
 
 - Create the key once, on an offline machine: `plugin-sign keygen --out publisher.key`. It prints the key id and the public key. The key cannot be recovered; keep two offline copies. Never put it in this repo, a CI secret or chat.
 - `plugin-sign pubkey --key publisher.key` prints the id and public key again.
-- Put the key id in `publisher_key_id` of `package/manifest.json` before the first release (`publish.ps1` refuses a key that does not match it).
+- `plugin-sign package` sets `publisher_key_id` in the packaged manifest from the key itself; the value in the source `manifest.json` is not checked.
 - Enroll the public key in MeshDesk: Plugins dialog, install or import the package, and paste the public key when asked. Check its fingerprint with the owner by a second route.
 
 ## 30-day re-sign duty
@@ -57,4 +57,11 @@ Until the real certificate exists, a test certificate from an internal test CA c
 1. Issue a code-signing certificate from the test CA, export a PFX, and set it as `EH_SIGNING_PFX` / `EH_SIGNING_PASSWORD` for a throwaway fork or a test run.
 2. Put its pin (`scripts/spki.ps1 test.cer`) in **both** `signing/pins.txt` and the manifest, and build the package from that state.
 3. The CI "Verify" step and `publish.ps1` step 2 need Windows to trust the chain: install the test CA root on the runner and on the owner's machine, or the signature status will not be `Valid`.
-4. Do not release such a build to users. Replace the pins with the real certificate's before the first real publish.
+4. Test-signed builds are for the owner's own validation only (Part C). They may go out through the real feed while the plugin has no users, but must be replaced by a properly signed release (pin rotation, above) before anyone else installs it.
+
+## If publish stops halfway
+
+The version release is published first, then the feed.
+
+- Version release published, feed not replaced: rerun the same `publish.ps1` command. The zip upload uses `--clobber`, so the rerun replaces it.
+- Feed release `endpoint-health-feed` exists but has no `feed.json` (the first publish stopped between create and upload): rerun. `publish.ps1` treats a missing `feed.json` on an existing feed release as an empty previous feed (sequence 1) and uploads into the existing release.

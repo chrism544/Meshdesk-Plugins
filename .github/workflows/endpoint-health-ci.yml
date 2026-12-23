@@ -6,11 +6,15 @@ on:
   pull_request:
     paths: ['endpoint-health/**', '.github/workflows/endpoint-health-*']
 
+permissions:
+  contents: read
+
 jobs:
   check:
     # Public repo, persistent self-hosted runner: never run fork PR code on it.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, windows]
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: endpoint-health
@@ -22,6 +26,8 @@ jobs:
       GIT_CONFIG_VALUE_0: https://github.com/chrism544/nodeterm
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test -j 2
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked -j 2
