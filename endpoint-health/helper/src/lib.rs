@@ -2,4 +2,6 @@
 
 pub mod endpoints;
 pub mod health;
+pub mod identity;
+pub mod install;
 pub mod probe;

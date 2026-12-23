@@ -9,12 +9,17 @@ publish.workspace = true
 name = "endpoint-health"
 path = "src/main.rs"
 
+[features]
+# For the failed-activation proof only: serve mode exits 3 at once, so the
+# installer step passes and the candidate check fails.
+broken = []
+
 [dependencies]
 nodeterm-plugin-wire = { git = "https://github.com/chrism544/nodeterm", tag = "v0.1.121", features = ["server", "pipe"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 uuid = { version = "1", features = ["v4", "serde"] }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Registry", "Win32_System_Threading"] }
 
 [dev-dependencies]
 nodeterm-plugin-api = { git = "https://github.com/chrism544/nodeterm", tag = "v0.1.121", features = ["test-support"] }

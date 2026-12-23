@@ -5,6 +5,7 @@
 use ed25519_dalek::SigningKey;
 use endpoint_health_helper::endpoints::EndpointFile;
 use endpoint_health_helper::health::{EndpointHealth, PLUGIN, info};
+use endpoint_health_helper::identity::open_op_store;
 use endpoint_health_helper::probe::Resolve;
 use nodeterm_plugin_api::definition::OpStatus;
 use nodeterm_plugin_api::trust::{PublisherKey, TrustStore, key_id};
@@ -14,6 +15,7 @@ use nodeterm_plugin_host::helper::{
     Compatibility, HelperPort, MemoryPendingStore, NodeKey, PendingStore, Transport, negotiate,
     op_contract,
 };
+use nodeterm_plugin_wire::pipe::{PipeLink, current_session, current_user_sid, pipe_name};
 use nodeterm_plugin_wire::server::{MemLink, MemOpStore, OpStore, Server, ServerOpts};
 use nodeterm_plugin_wire::{
     ClientFrame, ControlClient, FrameBuf, Limits, Link, OpId, ReadyOutcome, ReadyResult, ReasonId,
@@ -654,4 +656,84 @@ fn poller_idles_without_clients() {
     wait_until("the cache to show up", Duration::from_secs(5), || {
         names(&list(&mut c)) == [("up", "up")]
     });
+}
+
+/// A corrupt op table is set aside under a new installation ID, so a retry of an
+/// operation granted by the old table is `expired`, and nothing re-runs.
+#[test]
+fn corrupt_op_store_rotates_installation() {
+    let package = load_package();
+    let dir = TempDir::new();
+    let resolver = FakeResolve::new();
+    let (_l, address) = listener();
+    let start_on_disk = |installation: Uuid, store| {
+        let resolver: Arc<dyn Resolve + Send + Sync> = resolver.clone();
+        Server::start(
+            |e| EndpointHealth::new(e, dir.0.clone(), resolver, LONG_POLL),
+            Box::new(store) as Box<dyn OpStore>,
+            installation,
+            ServerOpts::default(),
+        )
+        .unwrap()
+    };
+
+    // A real add, durable on disk.
+    let (store, old) = open_op_store(&dir.0).unwrap();
+    let server = start_on_disk(old, store);
+    let port_store = MemoryPendingStore::default();
+    let mut port = new_port(&package, &port_store);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let mut host = new_host(&package);
+    open_node(&mut host, &mut port, 1, "web", &address);
+    attach(&mut port, rec(&server, &sent), &package, Some(&mut host));
+    drive(&mut host, &mut port);
+    act(&mut host, &mut port, 1, "add");
+    assert_eq!(op_status(&host, 1), (Some(OpStatus::Succeeded), None));
+    let frame = sent
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|f| matches!(&f.body, Request::Invoke { op, .. } if op == "add-endpoint"))
+        .cloned()
+        .expect("the add-endpoint frame");
+    drop(server);
+    assert_eq!(dir.endpoints().endpoints.len(), 1);
+
+    // The table is damaged; the next start sets it aside under a new ID.
+    std::fs::write(dir.0.join("ops.json"), b"garbage").unwrap();
+    let (store, new) = open_op_store(&dir.0).unwrap();
+    assert_ne!(old, new);
+    assert!(std::fs::read_dir(&dir.0).unwrap().any(|e| {
+        e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("ops.json.corrupt-")
+    }));
+    let server = start_on_disk(new, store);
+    let mut c = client(&server, &package);
+    assert_eq!(c.hello().helper, new);
+    let r = c
+        .request(frame.op_id, true, frame.acceptance, frame.body.clone())
+        .unwrap();
+    assert_eq!(r.status, ReplyStatus::Expired, "{r:?}");
+    assert_eq!(dir.endpoints().endpoints.len(), 1, "nothing ran again");
+}
+
+/// Against a helper already serving on this user's pipe (start the exe by hand).
+/// Run with `cargo test --test port -- --ignored live_pipe_hello`.
+#[test]
+#[ignore = "needs a running endpoint-health.exe"]
+fn live_pipe_hello() {
+    let sid = current_user_sid().unwrap();
+    let name = pipe_name("endpoint-health", &sid, current_session().unwrap());
+    let link = PipeLink::connect(&name).expect("is endpoint-health.exe running?");
+    let c = ControlClient::connect(
+        link,
+        "local",
+        PLUGIN,
+        Limits::default(),
+        OpId(Uuid::new_v4()),
+    )
+    .unwrap();
+    assert_eq!(c.hello().plugin, PLUGIN);
 }
