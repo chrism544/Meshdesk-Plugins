@@ -1,0 +1,25 @@
+name: endpoint-health-ci
+
+on:
+  push:
+    paths: ['endpoint-health/**', '.github/workflows/endpoint-health-*']
+  pull_request:
+    paths: ['endpoint-health/**', '.github/workflows/endpoint-health-*']
+
+jobs:
+  check:
+    runs-on: [self-hosted, windows]
+    defaults:
+      run:
+        working-directory: endpoint-health
+    env:
+      # The private nodeterm dependency authenticates here, for this job only.
+      # Never `git config --global`: the runner is persistent and shared.
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.NODETERM_READ_TOKEN }}@github.com/chrism544/nodeterm.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/chrism544/nodeterm
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test -j 2

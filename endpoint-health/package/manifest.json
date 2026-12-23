@@ -1,0 +1,21 @@
+{
+  "manifest_schema": 2,
+  "id": "com.meshdesk.endpoint-health",
+  "publisher_key_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "version": "1.0.0",
+  "runtime": "declarative",
+  "definition_schema": 2,
+  "platforms": ["windows-x86_64"],
+  "entry": "plugin.json",
+  "node_state_schema": {"write": 1, "read_min": 1, "read_max": 1},
+  "store_schema": {"write": 1, "read_min": 1, "read_max": 1},
+  "node_types": [
+    {"id": "endpoint", "display_name": "Endpoint", "icon": "assets/endpoint.png"}
+  ],
+  "capabilities": ["ui.nodes", "ui.settings", "helper.control", "helper.local", "terminal.precheck"],
+  "helper_wire_major": 1,
+  "engine_features": [],
+  "local_helper": {"id": "endpoint-health", "signer_spki_sha256": ["0000000000000000000000000000000000000000000000000000000000000000"]},
+  "updates": {"feed": "https://github.com/chrism544/Meshdesk-Plugins/releases/download/endpoint-health-feed/feed.json"},
+  "files": []
+}

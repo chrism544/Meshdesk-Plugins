@@ -1,0 +1,3 @@
+# PLACEHOLDER pin (all zeros): replaced when the code-signing certificate exists.
+# Must equal local_helper.signer_spki_sha256 in package/manifest.json.
+0000000000000000000000000000000000000000000000000000000000000000

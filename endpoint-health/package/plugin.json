@@ -1,0 +1,850 @@
+{
+  "definition_schema": 2,
+  "fields": {
+    "endpoint": [
+      {
+        "id": "endpoint",
+        "kind": "resource-ref",
+        "resource": "endpoint",
+        "label": "s.endpoint",
+        "required": true
+      },
+      {
+        "id": "name",
+        "kind": "text",
+        "label": "s.name",
+        "default": ""
+      },
+      {
+        "id": "address",
+        "kind": "text",
+        "label": "s.address",
+        "default": ""
+      }
+    ]
+  },
+  "views": {
+    "node-face:endpoint": {
+      "type": "column",
+      "children": [
+        {
+          "type": "label",
+          "text": "s.heading"
+        },
+        {
+          "type": "badge",
+          "text": "s.state-unknown",
+          "show_in": [
+            "unknown"
+          ]
+        },
+        {
+          "type": "badge",
+          "text": "s.state-up",
+          "show_in": [
+            "up"
+          ]
+        },
+        {
+          "type": "badge",
+          "text": "s.state-degraded",
+          "show_in": [
+            "degraded"
+          ]
+        },
+        {
+          "type": "badge",
+          "text": "s.state-down",
+          "show_in": [
+            "down"
+          ]
+        },
+        {
+          "type": "select",
+          "field": "endpoint"
+        },
+        {
+          "type": "error",
+          "field": "endpoint"
+        },
+        {
+          "type": "input",
+          "field": "name"
+        },
+        {
+          "type": "input",
+          "field": "address"
+        },
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "button",
+              "action": "choose",
+              "label": "s.choose"
+            },
+            {
+              "type": "button",
+              "action": "refresh",
+              "label": "s.refresh"
+            },
+            {
+              "type": "button",
+              "action": "add",
+              "label": "s.add"
+            },
+            {
+              "type": "button",
+              "action": "remove",
+              "label": "s.remove"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "dialogs": {
+    "request-problem": {
+      "owner": "endpoint",
+      "root": {
+        "type": "column",
+        "children": [
+          {
+            "type": "label",
+            "text": "s.request-problem"
+          },
+          {
+            "type": "button",
+            "action": "dismiss",
+            "label": "s.dismiss"
+          }
+        ]
+      }
+    }
+  },
+  "flows": {
+    "endpoint": {
+      "initial": "unknown",
+      "transitions": [
+        {
+          "id": "refresh-unknown",
+          "from": "unknown",
+          "on": {
+            "action": "refresh"
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "submit": {
+                "op": "refresh",
+                "target": "endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "refresh-up",
+          "from": "up",
+          "on": {
+            "action": "refresh"
+          },
+          "to": "up",
+          "effects": [
+            {
+              "submit": {
+                "op": "refresh",
+                "target": "endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "refresh-degraded",
+          "from": "degraded",
+          "on": {
+            "action": "refresh"
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "submit": {
+                "op": "refresh",
+                "target": "endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "refresh-down",
+          "from": "down",
+          "on": {
+            "action": "refresh"
+          },
+          "to": "down",
+          "effects": [
+            {
+              "submit": {
+                "op": "refresh",
+                "target": "endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "add-unknown",
+          "from": "unknown",
+          "on": {
+            "action": "add"
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "submit": {
+                "op": "add-endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "add-up",
+          "from": "up",
+          "on": {
+            "action": "add"
+          },
+          "to": "up",
+          "effects": [
+            {
+              "submit": {
+                "op": "add-endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "add-degraded",
+          "from": "degraded",
+          "on": {
+            "action": "add"
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "submit": {
+                "op": "add-endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "add-down",
+          "from": "down",
+          "on": {
+            "action": "add"
+          },
+          "to": "down",
+          "effects": [
+            {
+              "submit": {
+                "op": "add-endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "remove-unknown",
+          "from": "unknown",
+          "on": {
+            "action": "remove"
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "submit": {
+                "op": "remove-endpoint",
+                "target": "endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "remove-up",
+          "from": "up",
+          "on": {
+            "action": "remove"
+          },
+          "to": "up",
+          "effects": [
+            {
+              "submit": {
+                "op": "remove-endpoint",
+                "target": "endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "remove-degraded",
+          "from": "degraded",
+          "on": {
+            "action": "remove"
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "submit": {
+                "op": "remove-endpoint",
+                "target": "endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "remove-down",
+          "from": "down",
+          "on": {
+            "action": "remove"
+          },
+          "to": "down",
+          "effects": [
+            {
+              "submit": {
+                "op": "remove-endpoint",
+                "target": "endpoint"
+              }
+            }
+          ]
+        },
+        {
+          "id": "choose-unknown",
+          "from": "unknown",
+          "on": {
+            "action": "choose"
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "submit": {
+                "op": "list"
+              }
+            }
+          ]
+        },
+        {
+          "id": "choose-up",
+          "from": "up",
+          "on": {
+            "action": "choose"
+          },
+          "to": "up",
+          "effects": [
+            {
+              "submit": {
+                "op": "list"
+              }
+            }
+          ]
+        },
+        {
+          "id": "choose-degraded",
+          "from": "degraded",
+          "on": {
+            "action": "choose"
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "submit": {
+                "op": "list"
+              }
+            }
+          ]
+        },
+        {
+          "id": "choose-down",
+          "from": "down",
+          "on": {
+            "action": "choose"
+          },
+          "to": "down",
+          "effects": [
+            {
+              "submit": {
+                "op": "list"
+              }
+            }
+          ]
+        },
+        {
+          "id": "refresh-failed-unknown",
+          "from": "unknown",
+          "on": {
+            "op": {
+              "id": "refresh",
+              "status": "failed"
+            }
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "refresh-failed-up",
+          "from": "up",
+          "on": {
+            "op": {
+              "id": "refresh",
+              "status": "failed"
+            }
+          },
+          "to": "up",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "refresh-failed-degraded",
+          "from": "degraded",
+          "on": {
+            "op": {
+              "id": "refresh",
+              "status": "failed"
+            }
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "refresh-failed-down",
+          "from": "down",
+          "on": {
+            "op": {
+              "id": "refresh",
+              "status": "failed"
+            }
+          },
+          "to": "down",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "add-endpoint-failed-unknown",
+          "from": "unknown",
+          "on": {
+            "op": {
+              "id": "add-endpoint",
+              "status": "failed"
+            }
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "add-endpoint-failed-up",
+          "from": "up",
+          "on": {
+            "op": {
+              "id": "add-endpoint",
+              "status": "failed"
+            }
+          },
+          "to": "up",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "add-endpoint-failed-degraded",
+          "from": "degraded",
+          "on": {
+            "op": {
+              "id": "add-endpoint",
+              "status": "failed"
+            }
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "add-endpoint-failed-down",
+          "from": "down",
+          "on": {
+            "op": {
+              "id": "add-endpoint",
+              "status": "failed"
+            }
+          },
+          "to": "down",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "remove-endpoint-failed-unknown",
+          "from": "unknown",
+          "on": {
+            "op": {
+              "id": "remove-endpoint",
+              "status": "failed"
+            }
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "remove-endpoint-failed-up",
+          "from": "up",
+          "on": {
+            "op": {
+              "id": "remove-endpoint",
+              "status": "failed"
+            }
+          },
+          "to": "up",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "remove-endpoint-failed-degraded",
+          "from": "degraded",
+          "on": {
+            "op": {
+              "id": "remove-endpoint",
+              "status": "failed"
+            }
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "remove-endpoint-failed-down",
+          "from": "down",
+          "on": {
+            "op": {
+              "id": "remove-endpoint",
+              "status": "failed"
+            }
+          },
+          "to": "down",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "list-failed-unknown",
+          "from": "unknown",
+          "on": {
+            "op": {
+              "id": "list",
+              "status": "failed"
+            }
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "list-failed-up",
+          "from": "up",
+          "on": {
+            "op": {
+              "id": "list",
+              "status": "failed"
+            }
+          },
+          "to": "up",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "list-failed-degraded",
+          "from": "degraded",
+          "on": {
+            "op": {
+              "id": "list",
+              "status": "failed"
+            }
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "list-failed-down",
+          "from": "down",
+          "on": {
+            "op": {
+              "id": "list",
+              "status": "failed"
+            }
+          },
+          "to": "down",
+          "effects": [
+            {
+              "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "dismiss-unknown",
+          "from": "unknown",
+          "on": {
+            "action": "dismiss"
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "close": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "dismiss-up",
+          "from": "up",
+          "on": {
+            "action": "dismiss"
+          },
+          "to": "up",
+          "effects": [
+            {
+              "close": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "dismiss-degraded",
+          "from": "degraded",
+          "on": {
+            "action": "dismiss"
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "close": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "dismiss-down",
+          "from": "down",
+          "on": {
+            "action": "dismiss"
+          },
+          "to": "down",
+          "effects": [
+            {
+              "close": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "resource-unknown",
+          "from": "*",
+          "on": {
+            "resource": "unknown"
+          },
+          "to": "unknown"
+        },
+        {
+          "id": "resource-up",
+          "from": "*",
+          "on": {
+            "resource": "up"
+          },
+          "to": "up"
+        },
+        {
+          "id": "resource-degraded",
+          "from": "*",
+          "on": {
+            "resource": "degraded"
+          },
+          "to": "degraded"
+        },
+        {
+          "id": "resource-down",
+          "from": "*",
+          "on": {
+            "resource": "down"
+          },
+          "to": "down"
+        }
+      ]
+    }
+  },
+  "helper": {
+    "operations": [
+      {
+        "id": "refresh",
+        "label": "s.op-refresh",
+        "durable": false,
+        "target": "endpoint",
+        "recovery": true
+      },
+      {
+        "id": "add-endpoint",
+        "label": "s.op-add",
+        "durable": true,
+        "args": [
+          "name",
+          "address"
+        ]
+      },
+      {
+        "id": "remove-endpoint",
+        "label": "s.op-remove",
+        "durable": true,
+        "target": "endpoint",
+        "recovery": true
+      },
+      {
+        "id": "list",
+        "label": "s.op-list",
+        "durable": false,
+        "recovery": true
+      }
+    ],
+    "resources": {
+      "endpoint": {
+        "label": "s.endpoint",
+        "states": [
+          {
+            "id": "unknown",
+            "label": "s.st-unknown",
+            "tone": "neutral"
+          },
+          {
+            "id": "up",
+            "label": "s.st-up",
+            "tone": "ok"
+          },
+          {
+            "id": "degraded",
+            "label": "s.st-degraded",
+            "tone": "warn"
+          },
+          {
+            "id": "down",
+            "label": "s.st-down",
+            "tone": "error"
+          }
+        ]
+      }
+    },
+    "reasons": [
+      {
+        "code": "dns-failed",
+        "text": "s.r-dns-failed",
+        "maps_to": "invalid"
+      },
+      {
+        "code": "refused",
+        "text": "s.r-refused",
+        "maps_to": "conflict"
+      },
+      {
+        "code": "timed-out",
+        "text": "s.r-timed-out",
+        "maps_to": "conflict"
+      },
+      {
+        "code": "slow",
+        "text": "s.r-slow",
+        "maps_to": "conflict"
+      },
+      {
+        "code": "invalid-endpoint",
+        "text": "s.r-invalid-endpoint",
+        "maps_to": "invalid"
+      },
+      {
+        "code": "endpoint-limit",
+        "text": "s.r-endpoint-limit",
+        "maps_to": "limit"
+      }
+    ],
+    "checks": [
+      {
+        "id": "reachable",
+        "target": "endpoint",
+        "label": "s.check-reachable"
+      }
+    ]
+  },
+  "strings": {
+    "s.endpoint": "Endpoint",
+    "s.name": "Name",
+    "s.address": "Address (host:port)",
+    "s.heading": "{resource.name}",
+    "s.state-unknown": "Not checked",
+    "s.state-up": "Reachable",
+    "s.state-degraded": "Slow",
+    "s.state-down": "Unreachable",
+    "s.choose": "Choose endpoint",
+    "s.refresh": "Refresh",
+    "s.add": "Add",
+    "s.remove": "Remove",
+    "s.request-problem": "The request did not complete: {op.reason}",
+    "s.dismiss": "Dismiss",
+    "s.op-refresh": "Refresh an endpoint",
+    "s.op-add": "Add an endpoint",
+    "s.op-remove": "Remove an endpoint",
+    "s.op-list": "List endpoints",
+    "s.st-unknown": "Not checked",
+    "s.st-up": "Reachable",
+    "s.st-degraded": "Slow",
+    "s.st-down": "Unreachable",
+    "s.r-dns-failed": "The host name could not be found",
+    "s.r-refused": "The endpoint refused the connection",
+    "s.r-timed-out": "The endpoint did not answer in time",
+    "s.r-slow": "The endpoint answered slowly",
+    "s.r-invalid-endpoint": "That endpoint is not valid",
+    "s.r-endpoint-limit": "There are too many endpoints",
+    "s.check-reachable": "Endpoint is reachable"
+  }
+}
