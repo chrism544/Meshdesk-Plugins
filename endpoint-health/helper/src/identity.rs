@@ -80,6 +80,15 @@ fn unix_ms() -> u128 {
         .map_or(0, |d| d.as_millis())
 }
 
+/// Writes a new installation ID, then sets `ops` aside at `aside`. The ID goes
+/// first: a crash or failure between the two leaves a new ID with the bad file still
+/// in place (it rotates again next start), never the old ID with an empty store.
+fn rotate(data: &Path, ops: &Path, aside: &Path) -> io::Result<Uuid> {
+    let id = write_new(data)?;
+    std::fs::rename(ops, aside)?;
+    Ok(id)
+}
+
 /// The op store at `data\ops.json` and the installation ID to start the kit with.
 ///
 /// If the file fails to load (corrupt, a future schema, or oversize) it is renamed to
@@ -99,8 +108,7 @@ pub fn open_op_store(data: &Path) -> io::Result<(FileOpStore, Uuid)> {
             );
             let mut aside = path.as_os_str().to_owned();
             aside.push(format!(".corrupt-{}", unix_ms()));
-            std::fs::rename(&path, PathBuf::from(aside))?;
-            let id = write_new(data)?;
+            let id = rotate(data, &path, Path::new(&aside))?;
             Ok((FileOpStore::new(path), id))
         }
         Err(e) => Err(e),
@@ -165,6 +173,20 @@ mod tests {
         assert_eq!(corrupt_files(&t.0), 1);
         assert!(!t.0.join("ops.json").exists());
         assert!(s.load().is_ok(), "the new store loads (empty)");
+    }
+
+    #[test]
+    fn rotation_writes_new_id_before_setting_the_file_aside() {
+        let t = Temp::new();
+        let old = installation(&t.0).unwrap();
+        let ops = t.0.join("ops.json");
+        std::fs::write(&ops, b"garbage").unwrap();
+        // A directory at the target makes the rename fail.
+        let aside = t.0.join("aside");
+        std::fs::create_dir(&aside).unwrap();
+        assert!(rotate(&t.0, &ops, &aside).is_err());
+        assert_ne!(installation(&t.0).unwrap(), old, "new ID already written");
+        assert!(ops.exists(), "bad file still in place; rotates again");
     }
 
     #[test]

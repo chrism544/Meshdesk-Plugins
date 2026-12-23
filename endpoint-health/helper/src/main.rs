@@ -89,15 +89,16 @@ fn serve() -> Result<u8, String> {
     if let Some(code) = serve_exit_early() {
         return Ok(code);
     }
-    // A second instance must not touch the op store (it may rotate it), so look at
-    // the singleton first. `run_local` takes it for real below.
+    // A second instance must not touch the op store (it may rotate it), so take the
+    // singleton first and hold it across `open_op_store`, so two near-simultaneous
+    // starts cannot both rotate. It is dropped just before `run_local`, which takes
+    // the real singleton (the same mutex name, so it must be free by then).
     let sid = current_user_sid().map_err(|e| format!("cannot read the user SID: {e}"))?;
-    match SingletonGuard::acquire(&singleton_name(HELPER_ID, &sid))
+    let Some(guard) = SingletonGuard::acquire(&singleton_name(HELPER_ID, &sid))
         .map_err(|e| format!("single-instance check failed: {e}"))?
-    {
-        None => return Ok(0),
-        Some(guard) => drop(guard),
-    }
+    else {
+        return Ok(0);
+    };
 
     let data = data_dir();
     let (store, installation) = open_op_store(&data)
@@ -110,6 +111,7 @@ fn serve() -> Result<u8, String> {
         ServerOpts::default(),
     )
     .map_err(|e| format!("cannot start the server: {e}"))?;
+    drop(guard);
     // Stopped by the process ending: every data write is tmp-then-rename.
     let stop = Arc::new(AtomicBool::new(false));
     match run_local(HELPER_ID, Arc::new(server), stop).map_err(|e| format!("cannot serve: {e}"))? {
