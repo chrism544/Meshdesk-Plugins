@@ -1,7 +1,7 @@
 {
   "manifest_schema": 2,
   "id": "com.meshdesk.endpoint-health",
-  "publisher_key_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "publisher_key_id": "sha256:c7c65079bd7fcb5a66dc548ef38c62aa979de37be3364041b636d0c92516814e",
   "version": "1.0.0",
   "runtime": "declarative",
   "definition_schema": 2,
@@ -15,7 +15,7 @@
   "capabilities": ["ui.nodes", "ui.settings", "helper.control", "helper.local", "terminal.precheck"],
   "helper_wire_major": 1,
   "engine_features": [],
-  "local_helper": {"id": "endpoint-health", "signer_spki_sha256": ["0000000000000000000000000000000000000000000000000000000000000000"]},
+  "local_helper": {"id": "endpoint-health", "signer_spki_sha256": ["c7c65079bd7fcb5a66dc548ef38c62aa979de37be3364041b636d0c92516814e"]},
   "updates": {"feed": "https://github.com/chrism544/Meshdesk-Plugins/releases/download/endpoint-health-feed/feed.json"},
   "files": []
 }

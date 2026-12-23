@@ -1,3 +1,3 @@
-# PLACEHOLDER pin (all zeros): replaced when the code-signing certificate exists.
+# TEST pin: leaf of the MeshDesk Plugins Test Root (TEST ONLY), O4. Replace via pin rotation when the real certificate exists.
 # Must equal local_helper.signer_spki_sha256 in package/manifest.json.
-0000000000000000000000000000000000000000000000000000000000000000
+c7c65079bd7fcb5a66dc548ef38c62aa979de37be3364041b636d0c92516814e
