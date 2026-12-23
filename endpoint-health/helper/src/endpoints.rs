@@ -3,7 +3,7 @@
 use nodeterm_plugin_wire::ReasonId;
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
@@ -116,7 +116,7 @@ pub fn validate(name: &str, address: &str) -> Result<(String, String, u16), Reas
             && h.len() <= 253
             && h.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
-        if !name_ok && h.parse::<IpAddr>().is_err() {
+        if !name_ok {
             return Err(bad());
         }
         (h, port)
