@@ -1,0 +1,60 @@
+# Signing and publishing Endpoint health
+
+Two keys are involved. Do not mix them up.
+
+| Key | Signs | Lives |
+| --- | --- | --- |
+| Code-signing certificate (Authenticode) | `endpoint-health.exe` | CI secrets `EH_SIGNING_PFX` (base64) and `EH_SIGNING_PASSWORD` |
+| Publisher key (Ed25519) | the package zip and `feed.json` | **Offline**, with the owner only. CI never sees it. |
+
+Its public half is `publisher_key_id` in `package/manifest.json`.
+
+## Release flow
+
+1. Bump the version in `package/manifest.json` and `helper/Cargo.toml` (they must match), merge.
+2. Push the tag `endpoint-health-v<version>` (for the failed-activation proof only: `endpoint-health-v<version>-broken.<N>`, with the same pre-release in both files). The `endpoint-health-release` workflow builds, signs, verifies the pin in `pins.txt` and creates a **draft** release with `endpoint-health.exe`.
+3. On the owner's machine, with the offline key and a `plugin-sign` built from the MeshDesk tag in use:
+
+       pwsh scripts/publish.ps1 -Tag endpoint-health-v1.0.0 -Key <path\to\publisher.key> -PluginSign <path\to\plugin-sign.exe>
+
+   `-MinMeshDesk 0.1.N` sets the oldest MeshDesk that may take the update (default 0.1.121). The script checks the exe signature and pin, builds and signs the package and `feed.json`, runs `plugin-sign check` (must exit 0), publishes the version release with `--latest=false`, then replaces `feed.json.sig` and `feed.json` on the fixed `endpoint-health-feed` release. Any failure stops it with the draft still unpublished.
+
+The feed URL (in the manifest) is
+`https://github.com/chrism544/Meshdesk-Plugins/releases/download/endpoint-health-feed/feed.json`.
+The `.sig` and `.json` uploads are not atomic. A client that fetches in between sees a signature mismatch, rejects that feed and keeps its version until the next check.
+
+## Key custody
+
+- Create the key once, on an offline machine: `plugin-sign keygen --out publisher.key`. It prints the key id and the public key. The key cannot be recovered; keep two offline copies. Never put it in this repo, a CI secret or chat.
+- `plugin-sign pubkey --key publisher.key` prints the id and public key again.
+- Put the key id in `publisher_key_id` of `package/manifest.json` before the first release (`publish.ps1` refuses a key that does not match it).
+- Enroll the public key in MeshDesk: Plugins dialog, install or import the package, and paste the public key when asked. Check its fingerprint with the owner by a second route.
+
+## 30-day re-sign duty
+
+A feed `expires` at most 30 days ahead; after that every user sees "feed stale". Re-sign at least every 30 days, even with no new release (put a recurring reminder on the owner):
+
+    pwsh scripts/publish.ps1 -ResignOnly -Key <publisher.key> -PluginSign <plugin-sign.exe>
+
+It downloads the current feed, raises `sequence` by 1, sets a new expiry, signs, checks, and replaces `feed.json` and `feed.json.sig`. It builds nothing.
+
+## Rotating the code-signing certificate (pin rotation)
+
+From MeshDesk `docs/plugins/LOCAL-HELPERS.md`, "Rotating the signing certificate". The pin in `signing/pins.txt` and `local_helper.signer_spki_sha256` in `package/manifest.json` must stay equal (a test checks it).
+
+1. Publish a plugin version whose manifest and `pins.txt` list the **old and the new** pin. The helper in it is still signed with the old certificate.
+2. Ship the helper re-signed with the new certificate (CI secrets updated to the new PFX; the workflow checks the pin is listed).
+3. Publish a version with only the new pin.
+
+Get a pin with `scripts/spki.ps1 <exe or .cer>` (the SHA-256 of the leaf certificate's SubjectPublicKeyInfo). Each feed release carries the pins from `pins.txt`, and MeshDesk requires them to equal the package's pins.
+
+Rotating the **publisher key** is a different procedure: sign the feed and package with the new key and point the feed's `rotation` at a proof from `plugin-sign rotate` (see MeshDesk `docs/plugins/UPDATES.md`). `publish.ps1` keeps an existing `rotation` entry in the feed; setting a new one is a manual edit to this process.
+
+## Test CA path (O4)
+
+Until the real certificate exists, a test certificate from an internal test CA can sign the exe:
+
+1. Issue a code-signing certificate from the test CA, export a PFX, and set it as `EH_SIGNING_PFX` / `EH_SIGNING_PASSWORD` for a throwaway fork or a test run.
+2. Put its pin (`scripts/spki.ps1 test.cer`) in **both** `signing/pins.txt` and the manifest, and build the package from that state.
+3. The CI "Verify" step and `publish.ps1` step 2 need Windows to trust the chain: install the test CA root on the runner and on the owner's machine, or the signature status will not be `Valid`.
+4. Do not release such a build to users. Replace the pins with the real certificate's before the first real publish.

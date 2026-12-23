@@ -1,0 +1,113 @@
+name: endpoint-health-release
+
+# A tag builds, signs and drafts a release. It never touches the publisher key,
+# the feed or the package: the owner finishes with endpoint-health/scripts/publish.ps1.
+on:
+  push:
+    tags: ['endpoint-health-v*']
+
+permissions:
+  contents: write   # create the draft release
+
+jobs:
+  release:
+    runs-on: [self-hosted, windows]
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: endpoint-health
+    env:
+      # The private nodeterm dependency authenticates here, for this job only.
+      # Never `git config --global`: the runner is persistent and shared.
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: url.https://x-access-token:${{ secrets.NODETERM_READ_TOKEN }}@github.com/chrism544/nodeterm.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/chrism544/nodeterm
+      TIMESTAMP_URL: http://timestamp.digicert.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag, manifest and crate versions agree
+        run: |
+          $tag = '${{ github.ref_name }}'
+          if ($tag -cnotmatch '^endpoint-health-v(\d+\.\d+\.\d+(-broken\.\d+)?)$') {
+            throw "bad tag '$tag': expected endpoint-health-vX.Y.Z or endpoint-health-vX.Y.Z-broken.N"
+          }
+          $ver = $Matches[1]
+          $broken = [bool]$Matches[2]
+          $manifest = (Get-Content package/manifest.json -Raw | ConvertFrom-Json).version
+          $crate = (Select-String -Path helper/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($manifest -ne $ver) { throw "manifest version $manifest is not $ver" }
+          if ($crate -ne $ver) { throw "helper crate version $crate is not $ver" }
+          # A -broken tag needs a broken.N pre-release (checked by the tag regex);
+          # a normal tag must have no pre-release part at all.
+          "TAG_VERSION=$ver" >> $env:GITHUB_ENV
+          "BROKEN=$($broken.ToString().ToLower())" >> $env:GITHUB_ENV
+          "CARGO_FEATURES=$(if ($broken) { '--features broken' } else { '' })" >> $env:GITHUB_ENV
+
+      - name: Only the -broken tag may enable the broken feature
+        run: |
+          # The only cargo command line is the Build step's single `run: cargo ...`
+          # line; its features come from CARGO_FEATURES, which only a -broken tag sets.
+          $cargo = @(Get-Content ../.github/workflows/endpoint-health-release.yml | Where-Object { $_ -match '^\s+run:\s+cargo\b' })
+          if ($cargo.Count -ne 1) { throw "expected exactly one cargo command line, found $($cargo.Count)" }
+          if ($cargo[0] -match 'broken') { throw "the cargo command line names the broken feature: $($cargo[0])" }
+          if ($env:BROKEN -ne 'true' -and $env:CARGO_FEATURES) { throw 'CARGO_FEATURES is set on a normal tag' }
+          if ($env:BROKEN -ne 'true' -and ($env:CARGO_BUILD_FEATURES -or $env:CARGO_ENCODED_RUSTFLAGS -match 'broken')) { throw 'ambient cargo settings mention broken' }
+
+      - name: Build
+        run: cargo build --release -j 2 $env:CARGO_FEATURES
+
+      - name: Behaviour check, no pipe client for 2 s
+        run: |
+          $exe = (Resolve-Path target/release/endpoint-health.exe).Path
+          $p = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
+          try {
+            Start-Sleep -Seconds 2
+            if ($env:BROKEN -eq 'true') {
+              if (-not $p.HasExited -or $p.ExitCode -ne 3) { throw 'a broken build must exit 3 at once' }
+            }
+            else {
+              if ($p.HasExited) { throw "a normal build exited (code $($p.ExitCode)) instead of serving: is the broken feature enabled?" }
+            }
+          }
+          finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+
+      - name: Sign
+        env:
+          EH_SIGNING_PFX: ${{ secrets.EH_SIGNING_PFX }}
+          EH_SIGNING_PASSWORD: ${{ secrets.EH_SIGNING_PASSWORD }}
+        run: |
+          if (-not $env:EH_SIGNING_PFX -or -not $env:EH_SIGNING_PASSWORD) { throw 'signing secrets are not set' }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found on this runner' }
+          "SIGNTOOL=$($signtool.FullName)" >> $env:GITHUB_ENV
+          $pfx = Join-Path $env:RUNNER_TEMP 'eh-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:EH_SIGNING_PFX))
+          try {
+            & $signtool.FullName sign /f $pfx /p $env:EH_SIGNING_PASSWORD /fd sha256 /tr $env:TIMESTAMP_URL /td sha256 target/release/endpoint-health.exe
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)" }
+          }
+          finally { Remove-Item -Force $pfx -ErrorAction SilentlyContinue }
+
+      - name: Verify signature and pin
+        run: |
+          & $env:SIGNTOOL verify /pa target/release/endpoint-health.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool verify failed ($LASTEXITCODE)" }
+          $spki = & ./scripts/spki.ps1 target/release/endpoint-health.exe
+          $pins = Get-Content signing/pins.txt | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
+          if ($pins -notcontains $spki) { throw "signer pin $spki is not listed in signing/pins.txt" }
+          "signer pin $spki is listed"
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $extra = if ($env:BROKEN -eq 'true') { @('--prerelease') } else { @() }
+          gh release create '${{ github.ref_name }}' target/release/endpoint-health.exe `
+            --draft --verify-tag --latest=false @extra `
+            --title '${{ github.ref_name }}' `
+            --notes 'Draft built and signed by CI. The owner publishes it with scripts/publish.ps1.'
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }

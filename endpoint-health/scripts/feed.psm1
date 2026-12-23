@@ -1,0 +1,117 @@
+# Feed building for the Endpoint health publisher. Pure functions: no network,
+# no files except Read-Pins. Field set and limits follow docs/plugins/UPDATES.md
+# (MeshDesk v0.1.121); `plugin-sign check` re-validates the result.
+
+$script:MaxReleases = 32
+$script:ExpiryDays = 30
+
+function Read-Pins {
+    # signing/pins.txt: one 64-hex SHA-256 per line; '#' lines and blanks ignored.
+    param([Parameter(Mandatory)][string]$Path)
+    $pins = @(Get-Content -LiteralPath $Path | ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -ne '' -and -not $_.StartsWith('#') })
+    if ($pins.Count -eq 0) { throw "no pins in $Path" }
+    foreach ($p in $pins) {
+        if ($p -cnotmatch '^[0-9a-f]{64}$') { throw "bad pin in ${Path}: $p" }
+    }
+    , $pins
+}
+
+function Format-Expiry {
+    param([datetime]$Now)
+    $Now.ToUniversalTime().AddDays($script:ExpiryDays).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'")
+}
+
+function ConvertTo-OrderedRelease {
+    # Rebuilds a release from a previous feed in the canonical field order, so
+    # output is deterministic and unknown fields cannot slip through.
+    param($R)
+    $out = [ordered]@{
+        version = [string]$R.version
+        min_meshdesk = [string]$R.min_meshdesk
+        changes = [string[]]@($R.changes)
+        package = [ordered]@{
+            url = [string]$R.package.url
+            size = [int64]$R.package.size
+            sha256 = [string]$R.package.sha256
+        }
+    }
+    if ($null -ne $R.helper) {
+        $out.helper = [ordered]@{
+            platform = [string]$R.helper.platform
+            version = [string]$R.helper.version
+            url = [string]$R.helper.url
+            size = [int64]$R.helper.size
+            sha256 = [string]$R.helper.sha256
+            signer_spki_sha256 = [string[]]@($R.helper.signer_spki_sha256)
+        }
+    }
+    $out
+}
+
+function New-FeedObject {
+    param($Previous, [string]$Plugin, [object[]]$Releases, [datetime]$Now)
+    $seq = if ($null -eq $Previous) { 1 } else { [int64]$Previous.sequence + 1 }
+    $feed = [ordered]@{
+        feed_schema = 1
+        plugin = $Plugin
+        sequence = $seq
+        expires = (Format-Expiry $Now)
+    }
+    if ($null -ne $Previous -and $null -ne $Previous.rotation) {
+        $feed.rotation = [ordered]@{ url = [string]$Previous.rotation.url; sha256 = [string]$Previous.rotation.sha256 }
+    }
+    $feed.releases = @($Releases)
+    $feed
+}
+
+function New-Feed {
+    param(
+        $Previous,
+        [Parameter(Mandatory)][string]$Plugin,
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$MinMeshDesk,
+        [Parameter(Mandatory)][string[]]$Changes,
+        [Parameter(Mandatory)]$Package,   # url, size, sha256
+        [Parameter(Mandatory)]$Helper,    # url, size, sha256
+        [Parameter(Mandatory)][string[]]$Pins,
+        [datetime]$Now = [datetime]::UtcNow
+    )
+    if ($null -ne $Previous -and $Previous.plugin -ne $Plugin) {
+        throw "previous feed is for $($Previous.plugin), not $Plugin"
+    }
+    $old = @()
+    if ($null -ne $Previous) { $old = @($Previous.releases | ForEach-Object { ConvertTo-OrderedRelease $_ }) }
+    if ($old | Where-Object { $_.version -eq $Version }) { throw "version $Version is already in the feed" }
+    $new = [ordered]@{
+        version = $Version
+        min_meshdesk = $MinMeshDesk
+        changes = [string[]]$Changes
+        package = [ordered]@{ url = $Package.url; size = [int64]$Package.size; sha256 = $Package.sha256 }
+        helper = [ordered]@{
+            platform = 'windows-x86_64'
+            version = $Version
+            url = $Helper.url
+            size = [int64]$Helper.size
+            sha256 = $Helper.sha256
+            signer_spki_sha256 = [string[]]$Pins
+        }
+    }
+    $all = @($old) + @($new)
+    if ($all.Count -gt $script:MaxReleases) { $all = $all[($all.Count - $script:MaxReleases)..($all.Count - 1)] }
+    New-FeedObject -Previous $Previous -Plugin $Plugin -Releases $all -Now $Now
+}
+
+function New-ResignedFeed {
+    # Same releases, sequence + 1, fresh expiry: the 30-day re-sign duty.
+    param([Parameter(Mandatory)]$Previous, [datetime]$Now = [datetime]::UtcNow)
+    $rel = @($Previous.releases | ForEach-Object { ConvertTo-OrderedRelease $_ })
+    New-FeedObject -Previous $Previous -Plugin ([string]$Previous.plugin) -Releases $rel -Now $Now
+}
+
+function ConvertTo-FeedJson {
+    param([Parameter(Mandatory, ValueFromPipeline)]$Feed)
+    process { $Feed | ConvertTo-Json -Depth 10 -Compress }
+}
+
+Export-ModuleMember -Function Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson

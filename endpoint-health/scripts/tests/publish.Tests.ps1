@@ -1,0 +1,102 @@
+# Pester 3.4 compatible. Run from endpoint-health/:
+#   pwsh -NoProfile -c "Import-Module Pester -RequiredVersion 3.4.0; Invoke-Pester scripts/tests"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+Import-Module (Join-Path $here '..\feed.psm1') -Force
+
+$pin = ('ab' * 32)
+$now = [datetime]::new(2027, 1, 10, 12, 0, 0, [DateTimeKind]::Utc)
+$pkg = @{ url = 'https://example.test/p.zip'; size = 100; sha256 = ('11' * 32) }
+$helper = @{ url = 'https://example.test/h.exe'; size = 200; sha256 = ('22' * 32) }
+
+function Release($v) {
+    [ordered]@{
+        version = $v; min_meshdesk = '0.1.121'; changes = @("c $v")
+        package = [ordered]@{ url = "u$v"; size = 1; sha256 = ('33' * 32) }
+        helper = [ordered]@{ platform = 'windows-x86_64'; version = $v; url = "h$v"; size = 2
+            sha256 = ('44' * 32); signer_spki_sha256 = @($pin) }
+    }
+}
+
+# Pester 3.4's `Should Throw` never fires on PowerShell 7.6, so catch by hand.
+function Get-Thrown([scriptblock]$Block) {
+    try { & $Block | Out-Null; return $null } catch { return $_.Exception.Message }
+}
+
+function Make($previous, $version = '1.2.0') {
+    New-Feed -Previous $previous -Plugin 'com.meshdesk.endpoint-health' -Version $version `
+        -MinMeshDesk '0.1.121' -Changes @('Fixes a thing') -Package $pkg -Helper $helper `
+        -Pins @($pin) -Now $now
+}
+
+Describe 'New-Feed' {
+    It 'starts at sequence 1 without a previous feed' {
+        (Make $null).sequence | Should Be 1
+    }
+    It 'adds one to the previous sequence' {
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 7; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.0.0') }
+        (Make $prev).sequence | Should Be 8
+    }
+    It 'expires within 30 days, in UTC second format' {
+        $f = Make $null
+        $f.expires | Should Match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$'
+        $exp = [datetime]::ParseExact($f.expires, "yyyy-MM-dd'T'HH:mm:ss'Z'", $null,
+            [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+        ($exp -gt $now) | Should Be $true
+        ($exp -le $now.AddDays(30)) | Should Be $true
+    }
+    It 'trims 33 releases to 32, dropping the oldest' {
+        $old = 1..32 | ForEach-Object { Release "1.0.$_" }
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @($old) }
+        $f = Make $prev '1.1.0'
+        @($f.releases).Count | Should Be 32
+        $f.releases[0].version | Should Be '1.0.2'
+        $f.releases[31].version | Should Be '1.1.0'
+    }
+    It 'copies the helper pins and sets the platform' {
+        $r = (Make $null).releases[0]
+        $r.helper.platform | Should Be 'windows-x86_64'
+        @($r.helper.signer_spki_sha256).Count | Should Be 1
+        $r.helper.signer_spki_sha256[0] | Should Be $pin
+        $r.helper.version | Should Be '1.2.0'
+    }
+    It 'refuses a version that is already in the feed' {
+        $dup = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.2.0') }
+        (Get-Thrown { Make $dup }) | Should Match 'already in the feed'
+    }
+    It 'serialises exactly the UPDATES.md field set' {
+        $j = (Make $null) | ConvertTo-FeedJson | ConvertFrom-Json
+        (($j.PSObject.Properties.Name) -join ',') | Should Be 'feed_schema,plugin,sequence,expires,releases'
+        $r = $j.releases[0]
+        (($r.PSObject.Properties.Name) -join ',') | Should Be 'version,min_meshdesk,changes,package,helper'
+        (($r.package.PSObject.Properties.Name) -join ',') | Should Be 'url,size,sha256'
+        (($r.helper.PSObject.Properties.Name) -join ',') | Should Be 'platform,version,url,size,sha256,signer_spki_sha256'
+        $j.feed_schema | Should Be 1
+    }
+    It 'keeps single-element arrays as arrays in the JSON' {
+        $text = (Make $null) | ConvertTo-FeedJson
+        $text | Should Match '"changes":\["Fixes a thing"\]'
+        $text | Should Match '"signer_spki_sha256":\["ab'
+    }
+}
+
+Describe 'New-ResignedFeed' {
+    It 'bumps the sequence and expiry and keeps the releases' {
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 4; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.0.0') }
+        $f = New-ResignedFeed -Previous $prev -Now $now
+        $f.sequence | Should Be 5
+        $f.expires | Should Be '2027-02-09T12:00:00Z'
+        @($f.releases).Count | Should Be 1
+        $f.releases[0].version | Should Be '1.0.0'
+    }
+}
+
+Describe 'Read-Pins' {
+    It 'skips comments and blank lines, and rejects a bad pin' {
+        $script:pinFile = Join-Path $env:TEMP ("pins-" + [guid]::NewGuid() + ".txt")
+        Set-Content -Path $script:pinFile -Value @('# c', '', $pin)
+        (@(Read-Pins $script:pinFile))[0] | Should Be $pin
+        Set-Content -Path $script:pinFile -Value @('nothex')
+        (Get-Thrown { Read-Pins $script:pinFile }) | Should Match 'bad pin'
+        Remove-Item $script:pinFile
+    }
+}
