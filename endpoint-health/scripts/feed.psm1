@@ -9,11 +9,15 @@ $script:ExpiryDays = 30
 $script:MeshDeskFloor = '0.1.126'
 
 function Get-FlooredMinimum {
-    # The higher of $Requested and the floor, compared as versions.
+    # The higher of $Requested and the floor, compared as semantic versions
+    # (a pre-release sorts before its release: 0.1.126-rc.1 < 0.1.126).
     param([string]$Requested)
-    $v = $null
-    if (-not [version]::TryParse($Requested, [ref]$v)) { throw "min_meshdesk '$Requested' is not a MeshDesk version" }
-    if ($v -lt [version]$script:MeshDeskFloor) { return $script:MeshDeskFloor }
+    $semver = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+    if ($Requested -cnotmatch $semver) { throw "min_meshdesk '$Requested' is not a MeshDesk version" }
+    $core = [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+    $pre = [bool]$Matches[4]
+    $floor = [version]$script:MeshDeskFloor
+    if ($core -lt $floor -or ($core -eq $floor -and $pre)) { return $script:MeshDeskFloor }
     $Requested
 }
 
@@ -117,7 +121,8 @@ function New-Feed {
 
 function New-ResignedFeed {
     # Same releases, sequence + 1, fresh expiry: the 30-day re-sign duty.
-    param([Parameter(Mandatory)]$Previous, [datetime]$Now = [datetime]::UtcNow)
+    param([Parameter(Mandatory)]$Previous, [Parameter(Mandatory)][string]$Plugin, [datetime]$Now = [datetime]::UtcNow)
+    if ($Previous.plugin -ne $Plugin) { throw "previous feed is for $($Previous.plugin), not $Plugin" }
     $rel = @($Previous.releases | ForEach-Object { ConvertTo-OrderedRelease $_ })
     New-FeedObject -Previous $Previous -Plugin ([string]$Previous.plugin) -Releases $rel -Now $Now
 }
@@ -160,13 +165,37 @@ function Get-PreviousFeedProblem {
 
 function Get-FeedStartProblem {
     # Starting from an empty feed resets the sequence and drops every earlier
-    # release, so it happens only on request, and only when there is no feed.
-    param([bool]$HasFeed, [bool]$FirstFeed)
-    if (-not $HasFeed -and -not $FirstFeed) {
-        return 'there is no feed.json to build on. If this is the very first publish, rerun with -FirstFeed. Otherwise an earlier publish stopped during upload: upload the feed.json and feed.json.sig from that run''s work folder (see signing/README.md)'
+    # release, so it happens only on request, only on a feed release with no
+    # assets at all, and only on a machine that has never published this feed.
+    # (`gh release upload --clobber` deletes before it uploads, so a failed
+    # upload can leave a release with feed.json.sig but no feed.json.)
+    param([bool]$HasFeed, [bool]$HasAssets, [bool]$Recorded, [bool]$FirstFeed)
+    if ($HasFeed) {
+        if ($FirstFeed) { return '-FirstFeed given, but the feed release already has feed.json' }
+        return $null
     }
-    if ($HasFeed -and $FirstFeed) { return '-FirstFeed given, but the feed release already has feed.json' }
+    if ($HasAssets) {
+        return 'the feed release has no feed.json but has other assets: an earlier publish stopped during the feed upload. Finish it with the gh release upload command that run printed (its work folder keeps the signed feed.json and feed.json.sig). -FirstFeed is refused here.'
+    }
+    if ($Recorded) {
+        return 'this machine has already published this feed, but the release has no feed.json: restore the last published feed.json and feed.json.sig. -FirstFeed is refused here.'
+    }
+    if (-not $FirstFeed) { return 'there is no feed yet. If this is the very first publish, rerun with -FirstFeed.' }
     $null
 }
 
-Export-ModuleMember -Function Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson, Get-SourceProblem, Test-HasFeedAsset, Get-PreviousFeedProblem, Get-FeedStartProblem
+function Get-ReplayProblem {
+    # Compares the feed on the release with the last one this machine
+    # published (sequence and SHA-256 of feed.json). $null when they match or
+    # nothing is recorded yet. A valid signature alone does not prove the feed
+    # is current: every feed the key ever signed verifies.
+    param([int64]$Sequence, [string]$Sha256, $Recorded)
+    if ($null -eq $Recorded) { return $null }
+    $rs = [int64]$Recorded.sequence
+    if ($Sequence -lt $rs) { return "the feed on the release (sequence $Sequence) is older than the last one this machine published (sequence $rs)" }
+    if ($Sequence -gt $rs) { return "the feed on the release (sequence $Sequence) is newer than the last one this machine published (sequence $rs). If you published from another machine, delete this machine's publish state file and rerun." }
+    if ($Sha256 -ne [string]$Recorded.sha256) { return "the feed on the release has the recorded sequence $rs but its content differs from what this machine published" }
+    $null
+}
+
+Export-ModuleMember -Function Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson, Get-SourceProblem, Test-HasFeedAsset, Get-PreviousFeedProblem, Get-FeedStartProblem, Get-ReplayProblem

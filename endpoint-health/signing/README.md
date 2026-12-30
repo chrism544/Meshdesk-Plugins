@@ -17,9 +17,11 @@ Its public half is `publisher_key_id` in `package/manifest.json`.
 
        pwsh scripts/publish.ps1 -Tag endpoint-health-v1.0.0 -Key <path\to\publisher.key> -PluginSign <path\to\plugin-sign.exe>
 
-   `-MinMeshDesk 0.1.N` sets the oldest MeshDesk that may take the update (default 0.1.126). No release may name an older MeshDesk than 0.1.126, the first with the endpoint picker (MeshDesk #254): `feed.psm1` raises every release below it, old ones included. The script checks the exe signature and pin, downloads the current feed and refuses to build on it unless its signature checks with the publisher key, builds and signs the package and `feed.json`, runs `plugin-sign check` (must exit 0), publishes the version release with `--latest=false`, then replaces `feed.json` and `feed.json.sig` on the fixed `endpoint-health-feed` release. Any failure stops it with the draft still unpublished.
+   `-MinMeshDesk 0.1.N` sets the oldest MeshDesk that may take the update (default 0.1.126). No release may name an older MeshDesk than 0.1.126, the first with the endpoint picker (MeshDesk #254): `feed.psm1` raises every release below it, old ones included. The script checks the exe signature and pin, downloads the current feed and refuses to build on it unless its signature checks with the publisher key, builds and signs the package and `feed.json`, runs `plugin-sign check` (must exit 0), publishes the version release with `--latest=false`, then replaces `feed.json` and `feed.json.sig` on the fixed `endpoint-health-feed` release. A failure before that last step leaves the draft unpublished; a failed feed upload is covered under "If publish stops halfway".
 
    The very first publish, with no feed yet, needs `-FirstFeed`; it is refused once a feed exists. After a publisher-key rotation, add `-PreviousPublic <old public key>` once, so the current feed is checked with the key that signed it.
+
+   A valid signature only proves the key signed the feed at some point, so the script also keeps a record of the last feed it published (sequence and SHA-256, in `%LOCALAPPDATA%\MeshDesk\plugin-publish\com.meshdesk.endpoint-health.json`, or `-StateFile`). It refuses a feed on the release that is older than, newer than, or different from that record. On a machine with no record it trusts the current feed once and warns. Publish from one machine, or copy the record with you.
 
 The feed URL (in the manifest) is
 `https://github.com/chrism544/Meshdesk-Plugins/releases/download/endpoint-health-feed/feed.json`.
@@ -66,5 +68,5 @@ Until the real certificate exists, a test certificate from an internal test CA c
 The version release is published first, then the feed.
 
 - Version release published, feed not replaced: rerun the same `publish.ps1` command. The zip upload uses `--clobber`, so the rerun replaces it.
-- Feed release `endpoint-health-feed` exists but has no `feed.json` (the first publish stopped between create and upload): rerun with `-FirstFeed`. Never use `-FirstFeed` to get past this on a feed that has been published before: it restarts at sequence 1, clients reject it as a rollback, and earlier releases drop out.
+- Feed release `endpoint-health-feed` exists with no assets at all (the first publish stopped between create and upload): rerun with `-FirstFeed`. The script refuses `-FirstFeed` if the release has any asset or this machine has a publish record, because restarting at sequence 1 makes clients reject the feed as a rollback and drops earlier releases.
 - Feed upload failed: the script stops, keeps the signed and checked `feed.json` and `feed.json.sig` in its work folder, and prints the `gh release upload ... --clobber` command that finishes the job. Run that command; do not rerun the publish, because a half-replaced feed no longer verifies and the script refuses to build on it.
