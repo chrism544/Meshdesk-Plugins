@@ -119,7 +119,7 @@ function Get-PreviousFeed {
         }
     }
     $others = (-not $hasFeed) -and (Test-OtherVersionPublished -ExceptTag $Tag)
-    $problem = Get-FeedStartProblem -HasFeed $hasFeed -HasAssets $hasAssets -Recorded ($null -ne $script:Recorded) -OtherReleases $others -FirstFeed $FirstFeed
+    $problem = Get-FeedStartProblem -HasFeed $hasFeed -HasAssets $hasAssets -Recorded ($null -ne $script:Recorded -and $null -ne $script:Recorded.sequence) -OtherReleases $others -FirstFeed $FirstFeed
     if ($problem) { throw "refusing to publish: $problem" }
     if (-not $hasFeed) { Write-Warning 'starting a new feed at sequence 1 (-FirstFeed)'; return $null }
 
