@@ -169,7 +169,7 @@ function Get-FeedStartProblem {
     # assets at all, and only on a machine that has never published this feed.
     # (`gh release upload --clobber` deletes before it uploads, so a failed
     # upload can leave a release with feed.json.sig but no feed.json.)
-    param([bool]$HasFeed, [bool]$HasAssets, [bool]$Recorded, [bool]$FirstFeed)
+    param([bool]$HasFeed, [bool]$HasAssets, [bool]$Recorded, [bool]$OtherReleases, [bool]$FirstFeed)
     if ($HasFeed) {
         if ($FirstFeed) { return '-FirstFeed given, but the feed release already has feed.json' }
         return $null
@@ -180,17 +180,23 @@ function Get-FeedStartProblem {
     if ($Recorded) {
         return 'this machine has already published this feed, but the release has no feed.json: restore the last published feed.json and feed.json.sig. -FirstFeed is refused here.'
     }
+    if ($OtherReleases) {
+        return 'the feed release has no feed.json, but other versions are already published: the feed has been emptied. Restore the last published feed.json and feed.json.sig. -FirstFeed is refused here.'
+    }
     if (-not $FirstFeed) { return 'there is no feed yet. If this is the very first publish, rerun with -FirstFeed.' }
     $null
 }
 
 function Get-ReplayProblem {
     # Compares the feed on the release with the last one this machine
-    # published (sequence and SHA-256 of feed.json). $null when they match or
-    # nothing is recorded yet. A valid signature alone does not prove the feed
-    # is current: every feed the key ever signed verifies.
+    # published (sequence and SHA-256 of feed.json), or with the pending one
+    # of a run whose upload failed and was finished by hand. $null when it
+    # matches either, or nothing is recorded yet. A valid signature alone does
+    # not prove the feed is current: every feed the key ever signed verifies.
     param([int64]$Sequence, [string]$Sha256, $Recorded)
     if ($null -eq $Recorded) { return $null }
+    $p = $Recorded.pending
+    if ($null -ne $p -and $Sequence -eq [int64]$p.sequence -and $Sha256 -eq [string]$p.sha256) { return $null }
     $rs = [int64]$Recorded.sequence
     if ($Sequence -lt $rs) { return "the feed on the release (sequence $Sequence) is older than the last one this machine published (sequence $rs)" }
     if ($Sequence -gt $rs) { return "the feed on the release (sequence $Sequence) is newer than the last one this machine published (sequence $rs). If you published from another machine, delete this machine's publish state file and rerun." }

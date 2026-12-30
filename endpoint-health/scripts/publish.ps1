@@ -118,7 +118,8 @@ function Get-PreviousFeed {
             }
         }
     }
-    $problem = Get-FeedStartProblem -HasFeed $hasFeed -HasAssets $hasAssets -Recorded ($null -ne $script:Recorded) -FirstFeed $FirstFeed
+    $others = (-not $hasFeed) -and (Test-OtherVersionPublished -ExceptTag $Tag)
+    $problem = Get-FeedStartProblem -HasFeed $hasFeed -HasAssets $hasAssets -Recorded ($null -ne $script:Recorded) -OtherReleases $others -FirstFeed $FirstFeed
     if ($problem) { throw "refusing to publish: $problem" }
     if (-not $hasFeed) { Write-Warning 'starting a new feed at sequence 1 (-FirstFeed)'; return $null }
 
@@ -179,11 +180,34 @@ function Publish-Feed {
 }
 
 function Save-PublishState {
-    # Records the feed just published, for Get-ReplayProblem on the next run.
-    param([string]$FeedPath, [int64]$Sequence)
+    # Records a feed for Get-ReplayProblem. -Pending (before the upload) keeps
+    # the last published entry and adds this one as pending, so a feed whose
+    # upload failed and was finished by hand is still recognised.
+    param([string]$FeedPath, [int64]$Sequence, [switch]$Pending)
     $sha = (Get-FileHash -LiteralPath $FeedPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $entry = [ordered]@{ sequence = $Sequence; sha256 = $sha }
+    $state = [ordered]@{ plugin = $PluginId }
+    if ($Pending) {
+        if ($null -ne $script:Recorded) { $state.sequence = [int64]$script:Recorded.sequence; $state.sha256 = [string]$script:Recorded.sha256 }
+        $state.pending = $entry
+    }
+    else { $state.sequence = $Sequence; $state.sha256 = $sha }
     New-Item -ItemType Directory -Path (Split-Path -Parent $StateFile) -Force | Out-Null
-    Write-Utf8 $StateFile ([ordered]@{ plugin = $PluginId; sequence = $Sequence; sha256 = $sha } | ConvertTo-Json -Compress)
+    Write-Utf8 $StateFile ($state | ConvertTo-Json -Compress)
+}
+
+function Test-OtherVersionPublished {
+    # $true when a published (non-draft) endpoint-health-v* release other than
+    # $ExceptTag exists: then the feed cannot be new.
+    param([string]$ExceptTag)
+    if ($LocalDir) {
+        $d = Join-Path $LocalDir 'published'
+        if (-not (Test-Path -LiteralPath $d)) { return $false }
+        $mine = if ($ExceptTag -match '^endpoint-health-v(.+)$') { "endpoint-health-$($Matches[1]).zip" } else { '' }
+        return @(Get-ChildItem -LiteralPath $d -Filter 'endpoint-health-*.zip' | Where-Object { $_.Name -ne $mine }).Count -gt 0
+    }
+    $json = Invoke-Gh @('release', 'list', '-R', $Repo, '--limit', '1000', '--json', 'tagName,isDraft')
+    @($json | ConvertFrom-Json | Where-Object { -not $_.isDraft -and $_.tagName -like 'endpoint-health-v*' -and $_.tagName -ne $ExceptTag }).Count -gt 0
 }
 
 # --- shared steps -------------------------------------------------------------
@@ -231,6 +255,7 @@ if ($ResignOnly) {
     # `plugin-sign check --version` names a release that must be in the feed: use the newest.
     $newest = @($feed.releases)[-1].version
     $files = Sign-AndCheckFeed -Work $work -Feed $feed -Version $newest -Public $pub.Public
+    Save-PublishState -FeedPath $files.Feed -Sequence $feed.sequence -Pending
     Publish-Feed -FeedPath $files.Feed -SigPath $files.Sig -FirstTime $false
     Save-PublishState -FeedPath $files.Feed -Sequence $feed.sequence
     Write-Host "re-signed feed, sequence $($feed.sequence), expires $($feed.expires)"
@@ -303,6 +328,7 @@ Write-Host "5-7. feed sequence $($feed.sequence) signed and checked"
 
 # 8. publish: version release first, then the feed
 Publish-VersionRelease -ReleaseTag $Tag -Zip $zip
+Save-PublishState -FeedPath $files.Feed -Sequence $feed.sequence -Pending
 Publish-Feed -FeedPath $files.Feed -SigPath $files.Sig -FirstTime (-not $script:FeedReleaseExists)
 Save-PublishState -FeedPath $files.Feed -Sequence $feed.sequence
 Write-Host "8. published $Tag and feed sequence $($feed.sequence)"

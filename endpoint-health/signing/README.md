@@ -21,7 +21,7 @@ Its public half is `publisher_key_id` in `package/manifest.json`.
 
    The very first publish, with no feed yet, needs `-FirstFeed`; it is refused once a feed exists. After a publisher-key rotation, add `-PreviousPublic <old public key>` once, so the current feed is checked with the key that signed it.
 
-   A valid signature only proves the key signed the feed at some point, so the script also keeps a record of the last feed it published (sequence and SHA-256, in `%LOCALAPPDATA%\MeshDesk\plugin-publish\com.meshdesk.endpoint-health.json`, or `-StateFile`). It refuses a feed on the release that is older than, newer than, or different from that record. On a machine with no record it trusts the current feed once and warns. Publish from one machine, or copy the record with you.
+   A valid signature only proves the key signed the feed at some point, so the script also keeps a record of the last feed it published (sequence and SHA-256, in `%LOCALAPPDATA%\MeshDesk\plugin-publish\com.meshdesk.endpoint-health.json`, or `-StateFile`). It refuses a feed on the release that is older than, newer than, or different from that record. Before each feed upload it adds the new feed to the record as pending, so a feed whose upload failed and was finished by hand is recognised on the next run. On a machine with no record it trusts the current feed once and warns. Publish from one machine, or copy the record with you. `-FirstFeed` is also refused once any other `endpoint-health-v*` version is published.
 
 The feed URL (in the manifest) is
 `https://github.com/chrism544/Meshdesk-Plugins/releases/download/endpoint-health-feed/feed.json`.

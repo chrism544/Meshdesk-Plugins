@@ -184,21 +184,24 @@ Describe 'Get-PreviousFeedProblem' {
 
 Describe 'Get-FeedStartProblem' {
     It 'needs -FirstFeed to start a feed on an empty release' {
-        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $false -FirstFeed $false) | Should Match '-FirstFeed'
-        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $false -FirstFeed $true) | Should Be $null
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $false -OtherReleases $false -FirstFeed $false) | Should Match '-FirstFeed'
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $false -OtherReleases $false -FirstFeed $true) | Should Be $null
     }
     It 'refuses -FirstFeed when a feed exists' {
-        (Get-FeedStartProblem -HasFeed $true -HasAssets $true -Recorded $false -FirstFeed $true) | Should Match 'already has feed.json'
-        (Get-FeedStartProblem -HasFeed $true -HasAssets $true -Recorded $false -FirstFeed $false) | Should Be $null
+        (Get-FeedStartProblem -HasFeed $true -HasAssets $true -Recorded $false -OtherReleases $false -FirstFeed $true) | Should Match 'already has feed.json'
+        (Get-FeedStartProblem -HasFeed $true -HasAssets $true -Recorded $false -OtherReleases $false -FirstFeed $false) | Should Be $null
     }
     It 'refuses to restart a feed whose upload failed, even with -FirstFeed' {
-        $m = Get-FeedStartProblem -HasFeed $false -HasAssets $true -Recorded $false -FirstFeed $true
+        $m = Get-FeedStartProblem -HasFeed $false -HasAssets $true -Recorded $false -OtherReleases $false -FirstFeed $true
         $m | Should Match 'upload'
         $m | Should Not Match 'rerun with -FirstFeed'
-        (Get-FeedStartProblem -HasFeed $false -HasAssets $true -Recorded $false -FirstFeed $false) | Should Not Match 'rerun with -FirstFeed'
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $true -Recorded $false -OtherReleases $false -FirstFeed $false) | Should Not Match 'rerun with -FirstFeed'
+    }
+    It 'refuses -FirstFeed when another version release is already published' {
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $false -OtherReleases $true -FirstFeed $true) | Should Match 'already published'
     }
     It 'refuses -FirstFeed once this machine has published a feed' {
-        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $true -FirstFeed $true) | Should Match 'published'
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $true -OtherReleases $false -FirstFeed $true) | Should Match 'published'
     }
 }
 
@@ -215,6 +218,12 @@ Describe 'Get-ReplayProblem' {
     }
     It 'refuses a different feed with the same sequence' {
         (Get-ReplayProblem -Sequence 3 -Sha256 $h2 -Recorded @{ sequence = 3; sha256 = $h1 }) | Should Match 'differs'
+    }
+    It 'accepts the pending feed of a run whose upload was finished by hand' {
+        $rec = @{ sequence = 3; sha256 = $h1; pending = @{ sequence = 4; sha256 = $h2 } }
+        (Get-ReplayProblem -Sequence 4 -Sha256 $h2 -Recorded $rec) | Should Be $null
+        (Get-ReplayProblem -Sequence 3 -Sha256 $h1 -Recorded $rec) | Should Be $null
+        (Get-ReplayProblem -Sequence 4 -Sha256 $h1 -Recorded $rec) | Should Not Be $null
     }
     It 'refuses a newer feed this machine did not publish' {
         (Get-ReplayProblem -Sequence 4 -Sha256 $h2 -Recorded @{ sequence = 3; sha256 = $h1 }) | Should Match 'newer'
