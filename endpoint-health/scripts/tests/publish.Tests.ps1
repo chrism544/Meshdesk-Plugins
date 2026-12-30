@@ -82,11 +82,18 @@ Describe 'New-Feed' {
 Describe 'New-ResignedFeed' {
     It 'bumps the sequence and expiry and keeps the releases' {
         $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 4; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.0.0') }
-        $f = New-ResignedFeed -Previous $prev -Now $now
+        $f = New-ResignedFeed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Now $now
         $f.sequence | Should Be 5
         $f.expires | Should Be '2027-02-09T12:00:00Z'
         @($f.releases).Count | Should Be 1
         $f.releases[0].version | Should Be '1.0.0'
+    }
+}
+
+Describe 'New-ResignedFeed plugin check' {
+    It 'refuses a feed for another plugin' {
+        $prev = @{ feed_schema = 1; plugin = 'com.example.other'; sequence = 4; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.0.0') }
+        (Get-Thrown { New-ResignedFeed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Now $now }) | Should Match 'com.example.other'
     }
 }
 
@@ -115,6 +122,111 @@ Describe 'Get-SourceProblem' {
     }
     It 'refuses uncommitted changes' {
         (Get-SourceProblem -Tag 't' -Head $c1 -TagCommit $c1 -Porcelain @(' M helper/src/main.rs')) | Should Match 'uncommitted changes:  M helper'
+    }
+}
+
+Describe 'MeshDesk floor' {
+    It 'raises every release below 0.1.126 to 0.1.126 when re-signing' {
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.0.0') }
+        (New-ResignedFeed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Now $now).releases[0].min_meshdesk | Should Be '0.1.126'
+    }
+    It 'raises old and new releases below the floor when publishing' {
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.0.0') }
+        $f = Make $prev
+        $f.releases[0].min_meshdesk | Should Be '0.1.126'
+        $f.releases[1].min_meshdesk | Should Be '0.1.126'
+    }
+    It 'keeps a higher minimum and compares numerically' {
+        $r = Release '1.0.0'; $r.min_meshdesk = '0.1.1000'
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @($r) }
+        (New-ResignedFeed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Now $now).releases[0].min_meshdesk | Should Be '0.1.1000'
+    }
+    It 'treats a pre-release of the floor as below it and keeps a later pre-release' {
+        $a = Release '1.0.0'; $a.min_meshdesk = '0.1.126-rc.1'
+        $b = Release '1.1.0'; $b.min_meshdesk = '0.1.130-rc.1'
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @($a, $b) }
+        $f = New-ResignedFeed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Now $now
+        $f.releases[0].min_meshdesk | Should Be '0.1.126'
+        $f.releases[1].min_meshdesk | Should Be '0.1.130-rc.1'
+    }
+    It 'refuses a minimum that is not a version' {
+        $r = Release '1.0.0'; $r.min_meshdesk = 'soon'
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @($r) }
+        (Get-Thrown { New-ResignedFeed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Now $now }) | Should Match 'not a MeshDesk version'
+        $r.min_meshdesk = '0.2'
+        (Get-Thrown { New-ResignedFeed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Now $now }) | Should Match 'not a MeshDesk version'
+    }
+}
+
+Describe 'Get-PreviousFeedProblem' {
+    It 'accepts a feed that checks' {
+        (Get-PreviousFeedProblem -ExitCode 0 -Output '{"ok":true}') | Should Be $null
+    }
+    It 'accepts a validly signed feed that has only expired' {
+        $stale = '{"check_schema":1,"ok":false,"reasons":[{"code":"stale","path":"/expires","detail":"the feed has expired"}]}'
+        (Get-PreviousFeedProblem -ExitCode 2 -Output $stale) | Should Be $null
+    }
+    It 'refuses a bad signature' {
+        $bad = '{"check_schema":1,"ok":false,"reasons":[{"code":"bad-signature","path":"feed.json.sig","detail":"the feed signature does not verify"}]}'
+        (Get-PreviousFeedProblem -ExitCode 2 -Output $bad) | Should Match 'bad-signature'
+    }
+    It 'refuses stale with another reason, and missing or empty reasons' {
+        $two = '{"ok":false,"reasons":[{"code":"stale"},{"code":"bad-signature"}]}'
+        (Get-PreviousFeedProblem -ExitCode 2 -Output $two) | Should Not Be $null
+        (Get-PreviousFeedProblem -ExitCode 2 -Output '{"ok":false}') | Should Not Be $null
+        (Get-PreviousFeedProblem -ExitCode 2 -Output '{"ok":false,"reasons":[]}') | Should Not Be $null
+    }
+    It 'refuses a tool failure and unreadable output' {
+        (Get-PreviousFeedProblem -ExitCode 1 -Output 'cannot read feed') | Should Match 'cannot read feed'
+        (Get-PreviousFeedProblem -ExitCode 2 -Output 'not json') | Should Match 'not json'
+    }
+}
+
+Describe 'Get-FeedStartProblem' {
+    It 'needs -FirstFeed to start a feed on an empty release' {
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $false -OtherReleases $false -FirstFeed $false) | Should Match '-FirstFeed'
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $false -OtherReleases $false -FirstFeed $true) | Should Be $null
+    }
+    It 'refuses -FirstFeed when a feed exists' {
+        (Get-FeedStartProblem -HasFeed $true -HasAssets $true -Recorded $false -OtherReleases $false -FirstFeed $true) | Should Match 'already has feed.json'
+        (Get-FeedStartProblem -HasFeed $true -HasAssets $true -Recorded $false -OtherReleases $false -FirstFeed $false) | Should Be $null
+    }
+    It 'refuses to restart a feed whose upload failed, even with -FirstFeed' {
+        $m = Get-FeedStartProblem -HasFeed $false -HasAssets $true -Recorded $false -OtherReleases $false -FirstFeed $true
+        $m | Should Match 'upload'
+        $m | Should Not Match 'rerun with -FirstFeed'
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $true -Recorded $false -OtherReleases $false -FirstFeed $false) | Should Not Match 'rerun with -FirstFeed'
+    }
+    It 'refuses -FirstFeed when another version release is already published' {
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $false -OtherReleases $true -FirstFeed $true) | Should Match 'already published'
+    }
+    It 'refuses -FirstFeed once this machine has published a feed' {
+        (Get-FeedStartProblem -HasFeed $false -HasAssets $false -Recorded $true -OtherReleases $false -FirstFeed $true) | Should Match 'published'
+    }
+}
+
+Describe 'Get-ReplayProblem' {
+    $h1 = '11' * 32; $h2 = '22' * 32
+    It 'accepts any feed when nothing is recorded yet' {
+        (Get-ReplayProblem -Sequence 2 -Sha256 $h1 -Recorded $null) | Should Be $null
+    }
+    It 'accepts the feed this machine last published' {
+        (Get-ReplayProblem -Sequence 3 -Sha256 $h1 -Recorded @{ sequence = 3; sha256 = $h1 }) | Should Be $null
+    }
+    It 'refuses an older feed put back on the release' {
+        (Get-ReplayProblem -Sequence 2 -Sha256 $h2 -Recorded @{ sequence = 3; sha256 = $h1 }) | Should Match 'older'
+    }
+    It 'refuses a different feed with the same sequence' {
+        (Get-ReplayProblem -Sequence 3 -Sha256 $h2 -Recorded @{ sequence = 3; sha256 = $h1 }) | Should Match 'differs'
+    }
+    It 'accepts the pending feed of a run whose upload was finished by hand' {
+        $rec = @{ sequence = 3; sha256 = $h1; pending = @{ sequence = 4; sha256 = $h2 } }
+        (Get-ReplayProblem -Sequence 4 -Sha256 $h2 -Recorded $rec) | Should Be $null
+        (Get-ReplayProblem -Sequence 3 -Sha256 $h1 -Recorded $rec) | Should Be $null
+        (Get-ReplayProblem -Sequence 4 -Sha256 $h1 -Recorded $rec) | Should Not Be $null
+    }
+    It 'refuses a newer feed this machine did not publish' {
+        (Get-ReplayProblem -Sequence 4 -Sha256 $h2 -Recorded @{ sequence = 3; sha256 = $h1 }) | Should Match 'newer'
     }
 }
 
