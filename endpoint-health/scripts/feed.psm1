@@ -4,6 +4,18 @@
 
 $script:MaxReleases = 32
 $script:ExpiryDays = 30
+# No release works before this MeshDesk: the endpoint picker (MeshDesk #254)
+# first shipped in v0.1.126. Every release's min_meshdesk is raised to it.
+$script:MeshDeskFloor = '0.1.126'
+
+function Get-FlooredMinimum {
+    # The higher of $Requested and the floor, compared as versions.
+    param([string]$Requested)
+    $v = $null
+    if (-not [version]::TryParse($Requested, [ref]$v)) { throw "min_meshdesk '$Requested' is not a MeshDesk version" }
+    if ($v -lt [version]$script:MeshDeskFloor) { return $script:MeshDeskFloor }
+    $Requested
+}
 
 function Read-Pins {
     # signing/pins.txt: one 64-hex SHA-256 per line; '#' lines and blanks ignored.
@@ -61,6 +73,7 @@ function New-FeedObject {
     if ($null -ne $Previous -and $null -ne $Previous.rotation) {
         $feed.rotation = [ordered]@{ url = [string]$Previous.rotation.url; sha256 = [string]$Previous.rotation.sha256 }
     }
+    foreach ($r in $Releases) { $r.min_meshdesk = Get-FlooredMinimum $r.min_meshdesk }
     $feed.releases = @($Releases)
     $feed
 }
@@ -131,4 +144,29 @@ function Test-HasFeedAsset {
     @($AssetNames) -contains 'feed.json'
 }
 
-Export-ModuleMember -Function Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson, Get-SourceProblem, Test-HasFeedAsset
+function Get-PreviousFeedProblem {
+    # Judges `plugin-sign check --feed` on the feed being built on. $null when
+    # it verifies, or verifies and has only expired (the signature is checked
+    # before expiry, so a lone 'stale' reason means a good signature).
+    param([int]$ExitCode, [string]$Output)
+    if ($ExitCode -eq 0) { return $null }
+    if ($ExitCode -eq 2) {
+        try { $r = $Output | ConvertFrom-Json } catch { $r = $null }
+        $codes = @($r.reasons | ForEach-Object { $_.code })
+        if ($codes.Count -eq 1 -and $codes[0] -eq 'stale') { return $null }
+    }
+    "the current feed does not verify with the publisher key (exit $ExitCode): $Output"
+}
+
+function Get-FeedStartProblem {
+    # Starting from an empty feed resets the sequence and drops every earlier
+    # release, so it happens only on request, and only when there is no feed.
+    param([bool]$HasFeed, [bool]$FirstFeed)
+    if (-not $HasFeed -and -not $FirstFeed) {
+        return 'there is no feed.json to build on. If this is the very first publish, rerun with -FirstFeed. Otherwise an earlier publish stopped during upload: upload the feed.json and feed.json.sig from that run''s work folder (see signing/README.md)'
+    }
+    if ($HasFeed -and $FirstFeed) { return '-FirstFeed given, but the feed release already has feed.json' }
+    $null
+}
+
+Export-ModuleMember -Function Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson, Get-SourceProblem, Test-HasFeedAsset, Get-PreviousFeedProblem, Get-FeedStartProblem

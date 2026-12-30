@@ -118,6 +118,58 @@ Describe 'Get-SourceProblem' {
     }
 }
 
+Describe 'MeshDesk floor' {
+    It 'raises every release below 0.1.126 to 0.1.126 when re-signing' {
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.0.0') }
+        (New-ResignedFeed -Previous $prev -Now $now).releases[0].min_meshdesk | Should Be '0.1.126'
+    }
+    It 'raises old and new releases below the floor when publishing' {
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @(Release '1.0.0') }
+        $f = Make $prev
+        $f.releases[0].min_meshdesk | Should Be '0.1.126'
+        $f.releases[1].min_meshdesk | Should Be '0.1.126'
+    }
+    It 'keeps a higher minimum and compares numerically' {
+        $r = Release '1.0.0'; $r.min_meshdesk = '0.1.1000'
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @($r) }
+        (New-ResignedFeed -Previous $prev -Now $now).releases[0].min_meshdesk | Should Be '0.1.1000'
+    }
+    It 'refuses a minimum that is not a version' {
+        $r = Release '1.0.0'; $r.min_meshdesk = 'soon'
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 1; expires = '2027-01-01T00:00:00Z'; releases = @($r) }
+        (Get-Thrown { New-ResignedFeed -Previous $prev -Now $now }) | Should Match 'not a MeshDesk version'
+    }
+}
+
+Describe 'Get-PreviousFeedProblem' {
+    It 'accepts a feed that checks' {
+        (Get-PreviousFeedProblem -ExitCode 0 -Output '{"ok":true}') | Should Be $null
+    }
+    It 'accepts a validly signed feed that has only expired' {
+        $stale = '{"check_schema":1,"ok":false,"reasons":[{"code":"stale","path":"/expires","detail":"the feed has expired"}]}'
+        (Get-PreviousFeedProblem -ExitCode 2 -Output $stale) | Should Be $null
+    }
+    It 'refuses a bad signature' {
+        $bad = '{"check_schema":1,"ok":false,"reasons":[{"code":"bad-signature","path":"feed.json.sig","detail":"the feed signature does not verify"}]}'
+        (Get-PreviousFeedProblem -ExitCode 2 -Output $bad) | Should Match 'bad-signature'
+    }
+    It 'refuses a tool failure and unreadable output' {
+        (Get-PreviousFeedProblem -ExitCode 1 -Output 'cannot read feed') | Should Match 'cannot read feed'
+        (Get-PreviousFeedProblem -ExitCode 2 -Output 'not json') | Should Match 'not json'
+    }
+}
+
+Describe 'Get-FeedStartProblem' {
+    It 'needs -FirstFeed to start a feed from nothing' {
+        (Get-FeedStartProblem -HasFeed $false -FirstFeed $false) | Should Match '-FirstFeed'
+        (Get-FeedStartProblem -HasFeed $false -FirstFeed $true) | Should Be $null
+    }
+    It 'refuses -FirstFeed when a feed exists' {
+        (Get-FeedStartProblem -HasFeed $true -FirstFeed $true) | Should Match 'already has feed.json'
+        (Get-FeedStartProblem -HasFeed $true -FirstFeed $false) | Should Be $null
+    }
+}
+
 Describe 'Test-HasFeedAsset' {
     It 'treats a feed release without feed.json as having no feed' {
         (Test-HasFeedAsset @()) | Should Be $false

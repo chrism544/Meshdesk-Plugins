@@ -12,6 +12,12 @@
   -ResignOnly re-signs the current feed (sequence + 1, new expiry) and builds
   nothing: the 30-day re-sign duty.
 
+  The current feed is always checked against the publisher key before it is
+  built on, so the key never signs a feed someone else put on the release.
+  -PreviousPublic (64 hex) checks it with another public key instead: for the
+  first publish after a publisher-key rotation. A missing feed is refused
+  unless -FirstFeed is given (the very first publish only).
+
   -LocalDir is for offline dry runs: the GitHub steps read and write folders
   under it instead of calling gh (draft\endpoint-health.exe, feed\feed.json,
   published\).  -SkipSignatureCheckDryRunOnly (needs -LocalDir) skips only
@@ -22,8 +28,10 @@ param(
     [string]$Tag,
     [Parameter(Mandatory)][string]$Key,
     [Parameter(Mandatory)][string]$PluginSign,
-    [string]$MinMeshDesk = '0.1.121',
+    [string]$MinMeshDesk = '0.1.126',
     [switch]$ResignOnly,
+    [switch]$FirstFeed,
+    [string]$PreviousPublic,
     [string]$Repo = 'chrism544/Meshdesk-Plugins',
     [string]$LocalDir,
     [switch]$SkipSignatureCheckDryRunOnly
@@ -38,6 +46,8 @@ $ExeName = 'endpoint-health.exe'
 
 if ($SkipSignatureCheckDryRunOnly -and -not $LocalDir) { throw '-SkipSignatureCheckDryRunOnly needs -LocalDir (dry run only)' }
 if (-not $ResignOnly -and -not $Tag) { throw '-Tag is required (unless -ResignOnly)' }
+if ($ResignOnly -and $FirstFeed) { throw '-FirstFeed cannot be used with -ResignOnly' }
+if ($PreviousPublic -and $PreviousPublic -cnotmatch '^[0-9a-f]{64}$') { throw '-PreviousPublic must be 64 lowercase hex characters' }
 foreach ($f in $Key, $PluginSign) { if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "not a file: $f" } }
 
 # --- small wrappers -----------------------------------------------------------
@@ -65,29 +75,55 @@ function Get-DraftExe {
 }
 
 function Get-PreviousFeed {
-    # The current feed as a hashtable, or $null when the feed release is not there yet.
-    param([string]$Work)
+    # The current feed as a hashtable, after its signature checks with $Public;
+    # $null only for -FirstFeed. Never builds on a feed it cannot verify.
+    param([string]$Work, [string]$Public)
     $script:FeedReleaseExists = $false
-    if ($LocalDir) {
-        $p = Join-Path $LocalDir 'feed\feed.json'
-        if (-not (Test-Path $p)) { return $null }
-        $script:FeedReleaseExists = $true
-        return Get-Content -LiteralPath $p -Raw | ConvertFrom-Json -AsHashtable
-    }
-    $view = & gh release view $FeedTag -R $Repo 2>&1 | ForEach-Object { "$_" }
-    if ($LASTEXITCODE -ne 0) {
-        if (($view -join ' ') -match 'release not found') { return $null }
-        throw "gh release view $FeedTag failed: $($view -join ' ')"
-    }
-    $script:FeedReleaseExists = $true
-    # A feed release with no feed.json (an earlier run stopped halfway) is an empty previous feed.
-    $names = & gh release view $FeedTag -R $Repo --json assets -q '.assets[].name' 2>&1 | ForEach-Object { "$_" }
-    if ($LASTEXITCODE -ne 0) { throw "gh release view $FeedTag assets failed: $($names -join ' ')" }
-    if (-not (Test-HasFeedAsset $names)) { Write-Warning "$FeedTag has no feed.json: starting from an empty feed"; return $null }
     $dir = Join-Path $Work 'prev'
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    Invoke-Gh @('release', 'download', $FeedTag, '-R', $Repo, '-p', 'feed.json', '-D', $dir, '--clobber') | Out-Null
-    Get-Content -LiteralPath (Join-Path $dir 'feed.json') -Raw | ConvertFrom-Json -AsHashtable
+    $hasFeed = $false
+    if ($LocalDir) {
+        $src = Join-Path $LocalDir 'feed'
+        $script:FeedReleaseExists = Test-Path -LiteralPath $src
+        $hasFeed = Test-Path -LiteralPath (Join-Path $src 'feed.json')
+        if ($hasFeed) {
+            foreach ($n in 'feed.json', 'feed.json.sig') {
+                $f = Join-Path $src $n
+                if (Test-Path -LiteralPath $f) { Copy-Item -LiteralPath $f -Destination $dir }
+            }
+        }
+    }
+    else {
+        $view = & gh release view $FeedTag -R $Repo 2>&1 | ForEach-Object { "$_" }
+        if ($LASTEXITCODE -ne 0) {
+            if (($view -join ' ') -notmatch 'release not found') { throw "gh release view $FeedTag failed: $($view -join ' ')" }
+        }
+        else {
+            $script:FeedReleaseExists = $true
+            $names = & gh release view $FeedTag -R $Repo --json assets -q '.assets[].name' 2>&1 | ForEach-Object { "$_" }
+            if ($LASTEXITCODE -ne 0) { throw "gh release view $FeedTag assets failed: $($names -join ' ')" }
+            $hasFeed = Test-HasFeedAsset $names
+            if ($hasFeed) {
+                Invoke-Gh @('release', 'download', $FeedTag, '-R', $Repo, '-p', 'feed.json', '-p', 'feed.json.sig', '-D', $dir, '--clobber') | Out-Null
+            }
+        }
+    }
+    $problem = Get-FeedStartProblem -HasFeed $hasFeed -FirstFeed $FirstFeed
+    if ($problem) { throw "refusing to publish: $problem" }
+    if (-not $hasFeed) { Write-Warning 'starting a new feed at sequence 1 (-FirstFeed)'; return $null }
+
+    $feedPath = Join-Path $dir 'feed.json'
+    $sigPath = Join-Path $dir 'feed.json.sig'
+    if (-not (Test-Path -LiteralPath $sigPath)) { throw 'refusing to publish: the current feed has no feed.json.sig' }
+    $prev = Get-Content -LiteralPath $feedPath -Raw | ConvertFrom-Json -AsHashtable
+    $newest = [string]@($prev.releases)[-1].version
+    $out = & $PluginSign check --feed $feedPath --feed-sig $sigPath --key $Public --version $newest --json 2>&1 | ForEach-Object { "$_" }
+    $problem = Get-PreviousFeedProblem -ExitCode $LASTEXITCODE -Output ($out -join ' ')
+    if ($problem) {
+        throw "refusing to publish: $problem. If an earlier publish stopped during the feed upload, finish it with the gh command that run printed; otherwise treat the feed release as tampered with."
+    }
+    Write-Host "current feed verified: sequence $($prev.sequence)"
+    $prev
 }
 
 function Publish-VersionRelease {
@@ -104,6 +140,7 @@ function Publish-VersionRelease {
 function Publish-Feed {
     # The two uploads are not atomic: a client fetching between them sees a
     # signature mismatch, rejects that feed and keeps its version (safe).
+    # feed.json goes first, so a failure never leaves the release without one.
     param([string]$FeedPath, [string]$SigPath, [bool]$FirstTime)
     if ($LocalDir) {
         $d = Join-Path $LocalDir 'feed'
@@ -116,8 +153,13 @@ function Publish-Feed {
         Invoke-Gh @('release', 'create', $FeedTag, '-R', $Repo, '--latest=false',
             '--title', 'Endpoint health feed', '--notes', 'Signed update feed. Replaced on every publish; do not edit by hand.') | Out-Null
     }
-    Invoke-Gh @('release', 'upload', $FeedTag, $SigPath, '-R', $Repo, '--clobber') | Out-Null
-    Invoke-Gh @('release', 'upload', $FeedTag, $FeedPath, '-R', $Repo, '--clobber') | Out-Null
+    try {
+        Invoke-Gh @('release', 'upload', $FeedTag, $FeedPath, '-R', $Repo, '--clobber') | Out-Null
+        Invoke-Gh @('release', 'upload', $FeedTag, $SigPath, '-R', $Repo, '--clobber') | Out-Null
+    }
+    catch {
+        throw "feed upload failed: $($_.Exception.Message)`nThe signed, checked feed is kept. Finish by hand:`n  gh release upload $FeedTag `"$FeedPath`" `"$SigPath`" -R $Repo --clobber"
+    }
 }
 
 # --- shared steps -------------------------------------------------------------
@@ -148,10 +190,10 @@ New-Item -ItemType Directory -Path $work | Out-Null
 Write-Host "work folder: $work"
 $pub = Get-PublisherPublic
 $pins = Read-Pins (Join-Path $Root 'signing\pins.txt')
+$prevPublic = if ($PreviousPublic) { $PreviousPublic } else { $pub.Public }
 
 if ($ResignOnly) {
-    $prev = Get-PreviousFeed $work
-    if ($null -eq $prev) { throw "no $FeedTag release to re-sign" }
+    $prev = Get-PreviousFeed $work $prevPublic
     $feed = New-ResignedFeed -Previous $prev
     # `plugin-sign check --version` names a release that must be in the feed: use the newest.
     $newest = @($feed.releases)[-1].version
@@ -216,7 +258,7 @@ Write-Host "4. exe $($exeJson.size) bytes"
 
 # 5-7. feed, sign, check
 $base = "https://github.com/$Repo/releases/download/$Tag"
-$prev = Get-PreviousFeed $work
+$prev = Get-PreviousFeed $work $prevPublic
 $feed = New-Feed -Previous $prev -Plugin $PluginId -Version $ver -MinMeshDesk $MinMeshDesk `
     -Changes @("Endpoint health $ver") `
     -Package @{ url = "$base/endpoint-health-$ver.zip"; size = $pkgJson.size; sha256 = $pkgJson.sha256 } `
