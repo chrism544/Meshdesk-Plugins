@@ -1016,7 +1016,7 @@
     "s.add": "Add",
     "s.remove": "Remove",
     "s.request-problem": "The request did not complete: {op.reason}",
-    "s.endpoint-added": "Endpoint added: {field.name} ({field.address}). Use Choose endpoint to pick it.",
+    "s.endpoint-added": "Endpoint added. Use Choose endpoint to pick it.",
     "s.dismiss": "Dismiss",
     "s.op-refresh": "Refresh an endpoint",
     "s.op-add": "Add an endpoint",
