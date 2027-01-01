@@ -2,9 +2,11 @@ name: endpoint-health-ci
 
 on:
   push:
-    paths: ['endpoint-health/**', '.github/workflows/endpoint-health-*']
+    # The feed-expiry workflow builds nothing, so editing it alone runs no build.
+    paths: ['endpoint-health/**', '.github/workflows/endpoint-health-*', '!.github/workflows/endpoint-health-feed-expiry.yml']
   pull_request:
-    paths: ['endpoint-health/**', '.github/workflows/endpoint-health-*']
+    # The feed-expiry workflow builds nothing, so editing it alone runs no build.
+    paths: ['endpoint-health/**', '.github/workflows/endpoint-health-*', '!.github/workflows/endpoint-health-feed-expiry.yml']
 
 permissions:
   contents: read

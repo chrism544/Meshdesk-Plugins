@@ -1,0 +1,80 @@
+name: endpoint-health-feed-expiry
+
+# Daily: read the live feed and open an issue when it has 7 days or less left,
+# is expired, or cannot be read; close that issue once the feed is healthy.
+# It runs only the default branch's code (never PR code) and holds no secret
+# beyond the job's GITHUB_TOKEN.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: endpoint-health-feed-expiry
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # GitHub-hosted runners are billing-blocked for this account.
+    runs-on: [self-hosted, windows]
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Check the feed and file or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FEED_URL: https://github.com/chrism544/Meshdesk-Plugins/releases/download/endpoint-health-feed/feed.json
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module ./endpoint-health/scripts/feed-expiry.psm1 -Force
+          $label = 'feed-expiry'
+
+          $text = $null; $fetchError = $null
+          $tmp = Join-Path $env:RUNNER_TEMP ("eh-feed-" + [guid]::NewGuid().ToString('N') + '.json')
+          try {
+            Invoke-WebRequest -Uri $env:FEED_URL -OutFile $tmp -TimeoutSec 60 -MaximumRedirection 5
+            $text = [IO.File]::ReadAllText($tmp, [Text.UTF8Encoding]::new($false))
+          }
+          catch { $fetchError = $_.Exception.Message }
+          finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+
+          $status = Get-FeedExpiryStatus -FeedText $text -FetchError $fetchError
+          "feed: $($status.Reason), expires $($status.Expires), sequence $($status.Sequence), days left $($status.DaysLeft)"
+          "### Endpoint health feed: $($status.Reason)`n`n$($status.Body)" >> $env:GITHUB_STEP_SUMMARY
+
+          function Invoke-Gh {
+            $out = & gh @args 2>&1 | ForEach-Object { "$_" }
+            if ($LASTEXITCODE -ne 0) { throw "gh $($args[0]) $($args[1]) failed (exit $LASTEXITCODE): $($out -join ' ')" }
+            $out -join "`n"
+          }
+
+          # Idempotent (--force updates an existing label), and listing by a label
+          # that does not exist yet is then never an error.
+          Invoke-Gh label create $label --color 'B60205' --description 'The endpoint-health feed needs re-signing' --force | Out-Null
+          $open = @(Invoke-Gh issue list --label $label --state open --limit 100 --json 'number,title' | ConvertFrom-Json)
+          $action = Get-FeedIssueAction -Status $status -OpenIssues $open
+
+          if ($action.Create) {
+            $body = Join-Path $env:RUNNER_TEMP 'eh-feed-issue.md'
+            [IO.File]::WriteAllText($body, $status.Body + "`n`n_Filed by the endpoint-health-feed-expiry workflow._`n", [Text.UTF8Encoding]::new($false))
+            $url = Invoke-Gh issue create --title $status.Title --body-file $body --label $label
+            "opened $url"
+          }
+          elseif (-not $status.Healthy) { "an open $label issue already exists: #$(@($open | ForEach-Object number) -join ', #')" }
+
+          foreach ($n in $action.Close) {
+            Invoke-Gh issue close $n --comment "The live feed is healthy again: sequence $($status.Sequence), expires $($status.Expires) ($($status.DaysLeft) days left)." | Out-Null
+            "closed #$n"
+          }
