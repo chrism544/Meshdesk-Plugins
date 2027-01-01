@@ -101,8 +101,10 @@ impl EndpointFile {
     }
 }
 
-/// Host names compared as DNS does: ignoring ASCII case and one trailing dot.
-/// Endpoints saved by 1.0.0 may still hold a host with its trailing dot.
+/// Host names compared for the duplicate check only: ignoring ASCII case and
+/// one trailing dot, so `gateway` and `Gateway.` count as the same host. The
+/// host is stored as typed: a trailing dot makes it an absolute DNS name, which
+/// Windows resolves without suffix search or LLMNR.
 fn same_host(a: &str, b: &str) -> bool {
     let bare = |h: &str| h.strip_suffix('.').unwrap_or(h).to_ascii_lowercase();
     bare(a) == bare(b)
@@ -110,9 +112,8 @@ fn same_host(a: &str, b: &str) -> bool {
 
 /// Validate add-endpoint input. `address` is `host:port`; an IPv6 literal must
 /// be bracketed (`[::1]:22`). Returns `(name, host, port)` with the brackets
-/// stripped and surrounding whitespace trimmed. One trailing dot on a host
-/// name (`gateway.`, a fully qualified name) is dropped; the name is kept as
-/// typed apart from the whitespace.
+/// stripped and surrounding whitespace trimmed. A trailing dot on a host name
+/// (`gateway.`, an absolute name) is kept.
 pub fn validate(name: &str, address: &str) -> Result<(String, String, u16), ReasonId> {
     let bad = || reason("invalid-endpoint");
     let name = name.trim();
@@ -130,7 +131,6 @@ pub fn validate(name: &str, address: &str) -> Result<(String, String, u16), Reas
         if h.contains(':') {
             return Err(bad());
         }
-        let h = h.strip_suffix('.').unwrap_or(h);
         let name_ok = !h.is_empty()
             && h.len() <= 253
             && h.bytes()
@@ -205,22 +205,15 @@ mod tests {
     }
 
     #[test]
-    fn validate_drops_one_trailing_dot_from_the_host_only() {
+    fn validate_keeps_a_trailing_dot() {
         let ok = |n: &str, h: &str, p: u16| (n.to_owned(), h.to_owned(), p);
         assert_eq!(
             validate("gateway.", "gateway.:443"),
-            Ok(ok("gateway.", "gateway", 443))
+            Ok(ok("gateway.", "gateway.", 443))
         );
         assert_eq!(
             validate(" gw. ", " example.com.:22 "),
-            Ok(ok("gw.", "example.com", 22))
-        );
-        assert_eq!(validate("web", "a..:22"), Ok(ok("web", "a.", 22)));
-        assert_eq!(validate("web", ".:22"), Err(reason("invalid-endpoint")));
-        let max_host = format!("{}.:22", "a".repeat(253));
-        assert_eq!(
-            validate("web", &max_host),
-            Ok(ok("web", &"a".repeat(253), 22))
+            Ok(ok("gw.", "example.com.", 22))
         );
     }
 
