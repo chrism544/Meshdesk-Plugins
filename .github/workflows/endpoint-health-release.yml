@@ -94,18 +94,63 @@ jobs:
           EH_SIGNING_PFX: ${{ secrets.EH_SIGNING_PFX }}
           EH_SIGNING_PASSWORD: ${{ secrets.EH_SIGNING_PASSWORD }}
         run: |
+          # The password never goes on a command line: the PFX is imported into
+          # CurrentUser\My with a SecureString and signtool picks the certificate
+          # by thumbprint. The runner is persistent and shared, so everything
+          # imported here is removed again, and nothing that was already in the
+          # store is ever touched.
           if (-not $env:EH_SIGNING_PFX -or -not $env:EH_SIGNING_PASSWORD) { throw 'signing secrets are not set' }
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw 'signtool.exe not found on this runner' }
           "SIGNTOOL=$($signtool.FullName)" >> $env:GITHUB_ENV
+          $store = 'Cert:\CurrentUser\My'
           $pfx = Join-Path $env:RUNNER_TEMP 'eh-signing.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:EH_SIGNING_PFX))
+          $marker = Join-Path $env:RUNNER_TEMP 'eh-signing-imported.txt'
+          $bytes = [Convert]::FromBase64String($env:EH_SIGNING_PFX)
+          $password = ConvertTo-SecureString -String $env:EH_SIGNING_PASSWORD -AsPlainText -Force
+          # Read the PFX in memory only (EphemeralKeySet persists no key) to learn
+          # what the import would add.
+          $inPfx = [System.Security.Cryptography.X509Certificates.X509Certificate2Collection]::new()
+          $inPfx.Import($bytes, $env:EH_SIGNING_PASSWORD, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+          $env:EH_SIGNING_PFX = $null; $env:EH_SIGNING_PASSWORD = $null   # not inherited by signtool
+          $leaf = @($inPfx | Where-Object HasPrivateKey)
+          if ($leaf.Count -ne 1) { throw "the signing PFX must hold exactly one certificate with a private key (found $($leaf.Count))" }
+          $thumb = $leaf[0].Thumbprint
+          $thumbs = @($inPfx | ForEach-Object Thumbprint)
+          # A certificate from the PFX already in the store was not put there by this
+          # step (a killed earlier run, or someone else's): refuse rather than sign
+          # with it and then delete something we did not add.
+          $present = @($thumbs | Where-Object { Test-Path -LiteralPath "$store\$_" })
+          if ($present.Count -gt 0) {
+            throw "certificate(s) $($present -join ', ') from the signing PFX are already in $store on this runner. This step removes only what it imports, so it will not use or delete them. If a killed earlier run left them, remove them by hand as the runner user: Remove-Item $store\<thumbprint> -DeleteKey"
+          }
+          $imported = @()
           try {
-            & $signtool.FullName sign /f $pfx /p $env:EH_SIGNING_PASSWORD /fd sha256 /tr $env:TIMESTAMP_URL /td sha256 target/release/endpoint-health.exe
+            [IO.File]::WriteAllBytes($pfx, $bytes)
+            # Recorded before the import, so the always() step can still clean up if
+            # this step is killed part way.
+            Set-Content -LiteralPath $marker -Value $thumbs
+            $imported = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation $store -Password $password)
+            Remove-Item -LiteralPath $pfx -Force
+            if (-not (Test-Path -LiteralPath "$store\$thumb")) { throw "the signing certificate $thumb is not in $store after the import" }
+            & $signtool.FullName sign /sha1 $thumb /s My /fd sha256 /tr $env:TIMESTAMP_URL /td sha256 target/release/endpoint-health.exe
             if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)" }
           }
-          finally { Remove-Item -Force $pfx -ErrorAction SilentlyContinue }
+          finally {
+            $failed = @()
+            foreach ($t in ($thumbs + @($imported | ForEach-Object Thumbprint)) | Select-Object -Unique) {
+              $path = "$store\$t"
+              if (Test-Path -LiteralPath $path) {
+                Remove-Item -LiteralPath $path -DeleteKey -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $path) { $failed += $t }
+              }
+            }
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+            if ($failed.Count -eq 0) { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }
+            $password.Dispose()
+            if ($failed.Count -gt 0) { throw "could not remove imported certificate(s) $($failed -join ', ') from $store" }
+          }
 
       - name: Verify signature and pin
         run: |
@@ -128,6 +173,22 @@ jobs:
             --notes 'Draft built and signed by CI. The owner publishes it with scripts/publish.ps1.'
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
 
-      - name: Remove the signing key file
+      - name: Remove the signing key file and certificate
         if: always()
-        run: Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'eh-signing.pfx')
+        run: |
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:RUNNER_TEMP 'eh-signing.pfx')
+          # Left only when the Sign step was killed, or could not remove what it
+          # imported: those thumbprints were absent from the store before the import.
+          $marker = Join-Path $env:RUNNER_TEMP 'eh-signing-imported.txt'
+          if (Test-Path -LiteralPath $marker) {
+            $left = @()
+            foreach ($t in Get-Content -LiteralPath $marker) {
+              $path = "Cert:\CurrentUser\My\$($t.Trim())"
+              if ($t.Trim() -and (Test-Path -LiteralPath $path)) {
+                Remove-Item -LiteralPath $path -DeleteKey -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $path) { $left += $t }
+              }
+            }
+            if ($left.Count -gt 0) { throw "signing certificate(s) $($left -join ', ') are still in Cert:\CurrentUser\My on this runner: remove them by hand" }
+            Remove-Item -LiteralPath $marker -Force
+          }

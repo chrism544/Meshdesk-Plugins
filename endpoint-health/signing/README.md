@@ -9,6 +9,8 @@ Two keys are involved. Do not mix them up.
 
 Its public half is `publisher_key_id` in `package/manifest.json`.
 
+The release workflow never passes the PFX password on a command line: it imports the PFX into the runner user's `Cert:\CurrentUser\My` (password as a SecureString), signs with `signtool sign /sha1 <thumbprint> /s My`, and removes the imported certificates and key afterwards. The PFX must hold exactly one certificate with a private key. If a certificate from the PFX is already in that store (for example left by a run that was killed), the Sign step fails rather than use or delete it; remove it by hand as the runner user with `Remove-Item Cert:\CurrentUser\My\<thumbprint> -DeleteKey` and rerun.
+
 ## Release flow
 
 1. Bump the version in `package/manifest.json` and `helper/Cargo.toml` (they must match), refresh and commit `Cargo.lock` with the bump (CI builds with `--locked`), merge.
