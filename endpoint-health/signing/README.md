@@ -38,7 +38,9 @@ The `.json` and `.sig` uploads are not atomic (`feed.json` goes first). A client
 
 ## 30-day re-sign duty
 
-A feed `expires` at most 30 days ahead; after that every user sees "feed stale". Re-sign at least every 30 days, even with no new release (put a recurring reminder on the owner). As a backstop, the daily `endpoint-health-feed-expiry` workflow opens an issue labelled `feed-expiry` when the live feed has 7 days or less left, has expired or cannot be read, and closes it once the feed is re-signed:
+A feed `expires` at most 30 days ahead; after that every user sees "feed stale". Re-sign at least every 30 days, even with no new release (put a recurring reminder on the owner). The owner's own calendar reminder is the primary safeguard. The daily `endpoint-health-feed-expiry` workflow is only a backstop: it opens an issue labelled `feed-expiry` when the live feed has 7 days or less left, has expired or cannot be read, and closes it once the feed is re-signed. It can miss: GitHub disables scheduled workflows after 60 days without repository activity, and it runs only while the self-hosted runner is online. It checks the expiry date only, not the feed's signature or integrity (`publish.ps1` verifies the signature when it builds on the feed).
+
+To re-sign:
 
     pwsh scripts/publish.ps1 -ResignOnly -Key <publisher.key> -PluginSign <plugin-sign.exe>
 
