@@ -41,14 +41,23 @@ jobs:
           Import-Module ./endpoint-health/scripts/feed-expiry.psm1 -Force
           $label = 'feed-expiry'
 
+          # Three tries, 15 s apart, before the feed counts as unreadable.
           $text = $null; $fetchError = $null
           $tmp = Join-Path $env:RUNNER_TEMP ("eh-feed-" + [guid]::NewGuid().ToString('N') + '.json')
-          try {
-            Invoke-WebRequest -Uri $env:FEED_URL -OutFile $tmp -TimeoutSec 60 -MaximumRedirection 5
-            $text = [IO.File]::ReadAllText($tmp, [Text.UTF8Encoding]::new($false))
+          for ($try = 1; $try -le 3; $try++) {
+            try {
+              Invoke-WebRequest -Uri $env:FEED_URL -OutFile $tmp -TimeoutSec 60 -MaximumRedirection 5
+              $text = [IO.File]::ReadAllText($tmp, [Text.UTF8Encoding]::new($false))
+              $fetchError = $null
+              break
+            }
+            catch {
+              $fetchError = $_.Exception.Message
+              "download try $try failed: $fetchError"
+              if ($try -lt 3) { Start-Sleep -Seconds 15 }
+            }
+            finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
           }
-          catch { $fetchError = $_.Exception.Message }
-          finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
 
           $status = Get-FeedExpiryStatus -FeedText $text -FetchError $fetchError
           "feed: $($status.Reason), expires $($status.Expires), sequence $($status.Sequence), days left $($status.DaysLeft)"
