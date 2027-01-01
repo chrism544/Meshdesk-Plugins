@@ -240,3 +240,28 @@ Describe 'Test-HasFeedAsset' {
         (Make $null).sequence | Should Be 1
     }
 }
+
+Describe 'Package asset name' {
+    It 'names new packages .meshdesk-plugin' {
+        (Get-PackageAssetName '1.0.1') | Should Be 'endpoint-health-1.0.1.meshdesk-plugin'
+    }
+    It 'recognises published packages with either suffix, and nothing else' {
+        (Test-IsPackageAssetName 'endpoint-health-1.0.0.zip') | Should Be $true
+        (Test-IsPackageAssetName 'endpoint-health-1.0.1.meshdesk-plugin') | Should Be $true
+        (Test-IsPackageAssetName 'endpoint-health-1.0.1-broken.1.meshdesk-plugin') | Should Be $true
+        (Test-IsPackageAssetName 'endpoint-health.exe') | Should Be $false
+        (Test-IsPackageAssetName 'feed.json') | Should Be $false
+        (Test-IsPackageAssetName 'endpoint-health-1.0.1.meshdesk-plugin.sig') | Should Be $false
+    }
+    It 'keeps an old release''s .zip URL when a new .meshdesk-plugin release is added' {
+        $old = Release '1.0.0'
+        $old.package.url = 'https://github.com/chrism544/Meshdesk-Plugins/releases/download/endpoint-health-v1.0.0/endpoint-health-1.0.0.zip'
+        $prev = @{ feed_schema = 1; plugin = 'com.meshdesk.endpoint-health'; sequence = 2; expires = '2027-01-01T00:00:00Z'; releases = @($old) }
+        $newPkg = @{ url = 'https://example.test/' + (Get-PackageAssetName '1.0.1'); size = 100; sha256 = ('11' * 32) }
+        $f = New-Feed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Version '1.0.1' -MinMeshDesk '0.1.126' `
+            -Changes @('c') -Package $newPkg -Helper $helper -Pins @($pin) -Now $now
+        $f.releases[0].package.url | Should Be $old.package.url
+        $f.releases[1].package.url | Should Match '/endpoint-health-1\.0\.1\.meshdesk-plugin$'
+        (New-ResignedFeed -Previous $prev -Plugin 'com.meshdesk.endpoint-health' -Now $now).releases[0].package.url | Should Be $old.package.url
+    }
+}

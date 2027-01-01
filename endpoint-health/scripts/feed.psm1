@@ -21,6 +21,20 @@ function Get-FlooredMinimum {
     $Requested
 }
 
+function Get-PackageAssetName {
+    # The package's file name on a version release. MeshDesk's "Choose package..."
+    # picker filters on .meshdesk-plugin; update installs ignore the URL's suffix.
+    # Releases up to 1.0.0 were uploaded as .zip and keep those URLs in the feed.
+    param([Parameter(Mandatory)][string]$Version)
+    "endpoint-health-$Version.meshdesk-plugin"
+}
+
+function Test-IsPackageAssetName {
+    # $true for a published package file name, either suffix.
+    param([string]$Name)
+    $Name -cmatch '^endpoint-health-\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\.(zip|meshdesk-plugin)$'
+}
+
 function Read-Pins {
     # signing/pins.txt: one 64-hex SHA-256 per line; '#' lines and blanks ignored.
     param([Parameter(Mandatory)][string]$Path)
@@ -204,4 +218,4 @@ function Get-ReplayProblem {
     $null
 }
 
-Export-ModuleMember -Function Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson, Get-SourceProblem, Test-HasFeedAsset, Get-PreviousFeedProblem, Get-FeedStartProblem, Get-ReplayProblem
+Export-ModuleMember -Function Get-PackageAssetName, Test-IsPackageAssetName, Read-Pins, New-Feed, New-ResignedFeed, ConvertTo-FeedJson, Get-SourceProblem, Test-HasFeedAsset, Get-PreviousFeedProblem, Get-FeedStartProblem, Get-ReplayProblem
