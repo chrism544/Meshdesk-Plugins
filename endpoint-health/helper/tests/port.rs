@@ -464,6 +464,66 @@ fn invalid_add_fails_with_invalid_endpoint() {
 }
 
 #[test]
+fn add_confirms_then_refuses_a_duplicate() {
+    let package = load_package();
+    let dir = TempDir::new();
+    let ops = MemOpStore::new();
+    let resolver = FakeResolve::new();
+    let (server, _h) = start(&dir, &ops, Uuid::new_v4(), &resolver, LONG_POLL);
+    let (_l, address) = listener();
+    let store = MemoryPendingStore::default();
+    let mut port = new_port(&package, &store);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let mut host = new_host(&package);
+    open_node(&mut host, &mut port, 1, "web", &address);
+    attach(&mut port, rec(&server, &sent), &package, Some(&mut host));
+    drive(&mut host, &mut port);
+    resolver.hold();
+
+    // A successful add says so.
+    act(&mut host, &mut port, 1, "add");
+    assert_eq!(op_status(&host, 1), (Some(OpStatus::Succeeded), None));
+    assert!(host.dialog_open(1, "endpoint-added"));
+    assert!(!host.dialog_open(1, "request-problem"));
+
+    // Adding the same endpoint again is refused and does not save a copy.
+    act(&mut host, &mut port, 1, "add");
+    assert_eq!(
+        op_status(&host, 1),
+        (Some(OpStatus::Failed), Some("duplicate-endpoint".into()))
+    );
+    assert!(host.dialog_open(1, "request-problem"));
+    assert!(!host.dialog_open(1, "endpoint-added"));
+    assert_eq!(dir.endpoints().endpoints.len(), 1);
+    act(&mut host, &mut port, 1, "dismiss");
+    assert!(!host.dialog_open(1, "request-problem"));
+
+    // Dismissing the confirmation empties the Name and Address boxes.
+    host.edit_field(1, "name", Value::String("second".into()))
+        .unwrap();
+    host.edit_field(1, "address", Value::String("127.0.0.1:9".into()))
+        .unwrap();
+    act(&mut host, &mut port, 1, "add");
+    assert_eq!(op_status(&host, 1), (Some(OpStatus::Succeeded), None));
+    assert!(host.dialog_open(1, "endpoint-added"));
+    act(&mut host, &mut port, 1, "dismiss-added");
+    assert!(!host.dialog_open(1, "endpoint-added"));
+    let fields = host.fields(1).unwrap();
+    for f in ["name", "address"] {
+        assert!(
+            fields
+                .get(f)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty(),
+            "{f} was not cleared: {fields:?}"
+        );
+    }
+    assert_eq!(dir.endpoints().endpoints.len(), 2);
+    resolver.release();
+}
+
+#[test]
 fn add_endpoint_killed_mid_op_never_duplicates() {
     let package = load_package();
     let dir = TempDir::new();

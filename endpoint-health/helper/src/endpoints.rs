@@ -74,9 +74,18 @@ impl EndpointFile {
     }
 
     /// Validate and add an endpoint. `invalid-endpoint` for bad input;
+    /// `duplicate-endpoint` when an endpoint already has this name (ignoring
+    /// case) or this host and port (host ignoring case and one trailing dot);
     /// `endpoint-limit` when the file already holds [`MAX_ENDPOINTS`].
     pub fn add(&mut self, name: &str, address: &str) -> Result<Endpoint, ReasonId> {
         let (name, host, port) = validate(name, address)?;
+        let duplicate = self.endpoints.iter().any(|e| {
+            e.name.trim().to_lowercase() == name.to_lowercase()
+                || (e.port == port && same_host(&e.host, &host))
+        });
+        if duplicate {
+            return Err(reason("duplicate-endpoint"));
+        }
         if self.endpoints.len() >= MAX_ENDPOINTS {
             return Err(reason("endpoint-limit"));
         }
@@ -92,9 +101,18 @@ impl EndpointFile {
     }
 }
 
+/// Host names compared as DNS does: ignoring ASCII case and one trailing dot.
+/// Endpoints saved by 1.0.0 may still hold a host with its trailing dot.
+fn same_host(a: &str, b: &str) -> bool {
+    let bare = |h: &str| h.strip_suffix('.').unwrap_or(h).to_ascii_lowercase();
+    bare(a) == bare(b)
+}
+
 /// Validate add-endpoint input. `address` is `host:port`; an IPv6 literal must
 /// be bracketed (`[::1]:22`). Returns `(name, host, port)` with the brackets
-/// stripped and surrounding whitespace trimmed.
+/// stripped and surrounding whitespace trimmed. One trailing dot on a host
+/// name (`gateway.`, a fully qualified name) is dropped; the name is kept as
+/// typed apart from the whitespace.
 pub fn validate(name: &str, address: &str) -> Result<(String, String, u16), ReasonId> {
     let bad = || reason("invalid-endpoint");
     let name = name.trim();
@@ -112,6 +130,7 @@ pub fn validate(name: &str, address: &str) -> Result<(String, String, u16), Reas
         if h.contains(':') {
             return Err(bad());
         }
+        let h = h.strip_suffix('.').unwrap_or(h);
         let name_ok = !h.is_empty()
             && h.len() <= 253
             && h.bytes()
@@ -186,12 +205,84 @@ mod tests {
     }
 
     #[test]
+    fn validate_drops_one_trailing_dot_from_the_host_only() {
+        let ok = |n: &str, h: &str, p: u16| (n.to_owned(), h.to_owned(), p);
+        assert_eq!(
+            validate("gateway.", "gateway.:443"),
+            Ok(ok("gateway.", "gateway", 443))
+        );
+        assert_eq!(
+            validate(" gw. ", " example.com.:22 "),
+            Ok(ok("gw.", "example.com", 22))
+        );
+        assert_eq!(validate("web", "a..:22"), Ok(ok("web", "a.", 22)));
+        assert_eq!(validate("web", ".:22"), Err(reason("invalid-endpoint")));
+        let max_host = format!("{}.:22", "a".repeat(253));
+        assert_eq!(
+            validate("web", &max_host),
+            Ok(ok("web", &"a".repeat(253), 22))
+        );
+    }
+
+    #[test]
+    fn duplicate_name_or_address_is_refused() {
+        let dup = Err(reason("duplicate-endpoint"));
+        let mut f = EndpointFile::default();
+        f.add("Gateway", "gateway:443").unwrap();
+        f.add("lo", "[::1]:22").unwrap();
+        // Same name, ignoring case and surrounding whitespace.
+        assert_eq!(f.add("gateway", "other:1"), dup);
+        assert_eq!(f.add("  GATEWAY ", "other:1"), dup);
+        // Same host and port, ignoring host case and one trailing dot.
+        assert_eq!(f.add("gw2", "GATEWAY:443"), dup);
+        assert_eq!(f.add("gw2", "gateway.:443"), dup);
+        assert_eq!(f.add("lo2", "[::1]:22"), dup);
+        assert_eq!(f.endpoints.len(), 2);
+        // A different port, or a name differing beyond case, is a new endpoint.
+        f.add("gw-ssh", "gateway:22").unwrap();
+        f.add("Gateway.", "gateway:80").unwrap();
+        assert_eq!(f.endpoints.len(), 4);
+        // Invalid input is reported as invalid, not as a duplicate.
+        assert_eq!(f.add("Gateway", "bad"), Err(reason("invalid-endpoint")));
+    }
+
+    #[test]
+    fn duplicate_check_covers_hosts_saved_with_a_trailing_dot() {
+        // 1.0.0 stored hosts as typed, so a saved host may end in a dot.
+        let id = Uuid::new_v4();
+        let mut f = EndpointFile {
+            schema: 1,
+            endpoints: vec![Endpoint {
+                id,
+                generation: id,
+                name: " old ".into(),
+                host: "Gateway.".into(),
+                port: 443,
+            }],
+        };
+        assert_eq!(
+            f.add("new", "gateway:443"),
+            Err(reason("duplicate-endpoint"))
+        );
+        assert_eq!(f.add("OLD", "x:1"), Err(reason("duplicate-endpoint")));
+    }
+
+    #[test]
+    fn duplicate_is_refused_before_the_limit() {
+        let mut f = EndpointFile::default();
+        for i in 0..MAX_ENDPOINTS {
+            f.add(&format!("e{i}"), &format!("host:{}", i + 1)).unwrap();
+        }
+        assert_eq!(f.add("e0", "new:1"), Err(reason("duplicate-endpoint")));
+    }
+
+    #[test]
     fn endpoint_limit_on_65th() {
         let mut f = EndpointFile::default();
         for i in 0..MAX_ENDPOINTS {
-            f.add(&format!("e{i}"), "host:22").unwrap();
+            f.add(&format!("e{i}"), &format!("host:{}", i + 1)).unwrap();
         }
-        assert_eq!(f.add("one-more", "host:22"), Err(reason("endpoint-limit")));
+        assert_eq!(f.add("one-more", "host:999"), Err(reason("endpoint-limit")));
         assert_eq!(f.endpoints.len(), 64);
         assert_eq!(f.add("", "host:22"), Err(reason("invalid-endpoint")));
     }
