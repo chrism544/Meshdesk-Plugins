@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write   # create the draft release
 
+# One release run at a time on the shared runner (the Sign step uses its cert store).
+concurrency:
+  group: endpoint-health-release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: [self-hosted, windows]
