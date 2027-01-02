@@ -142,13 +142,13 @@ function Get-PreviousFeed {
 }
 
 function Publish-VersionRelease {
-    param([string]$ReleaseTag, [string]$Zip)
+    param([string]$ReleaseTag, [string]$Package)
     if ($LocalDir) {
         New-Item -ItemType Directory -Path (Join-Path $LocalDir 'published') -Force | Out-Null
-        Copy-Item -LiteralPath $Zip -Destination (Join-Path $LocalDir 'published') -Force
+        Copy-Item -LiteralPath $Package -Destination (Join-Path $LocalDir 'published') -Force
         return
     }
-    Invoke-Gh @('release', 'upload', $ReleaseTag, $Zip, '-R', $Repo, '--clobber') | Out-Null
+    Invoke-Gh @('release', 'upload', $ReleaseTag, $Package, '-R', $Repo, '--clobber') | Out-Null
     Invoke-Gh @('release', 'edit', $ReleaseTag, '-R', $Repo, '--draft=false', '--latest=false') | Out-Null
 }
 
@@ -203,8 +203,8 @@ function Test-OtherVersionPublished {
     if ($LocalDir) {
         $d = Join-Path $LocalDir 'published'
         if (-not (Test-Path -LiteralPath $d)) { return $false }
-        $mine = if ($ExceptTag -match '^endpoint-health-v(.+)$') { "endpoint-health-$($Matches[1]).zip" } else { '' }
-        return @(Get-ChildItem -LiteralPath $d -Filter 'endpoint-health-*.zip' | Where-Object { $_.Name -ne $mine }).Count -gt 0
+        $mine = if ($ExceptTag -match '^endpoint-health-v(.+)$') { Get-PackageAssetName $Matches[1] } else { '' }
+        return @(Get-ChildItem -LiteralPath $d -File | Where-Object { (Test-IsPackageAssetName $_.Name) -and $_.Name -ne $mine }).Count -gt 0
     }
     $json = Invoke-Gh @('release', 'list', '-R', $Repo, '--limit', '1000', '--json', 'tagName,isDraft')
     @($json | ConvertFrom-Json | Where-Object { -not $_.isDraft -and $_.tagName -like 'endpoint-health-v*' -and $_.tagName -ne $ExceptTag }).Count -gt 0
@@ -306,9 +306,10 @@ else {
 }
 
 # 3. package
-$zip = Join-Path $work "endpoint-health-$ver.zip"
-$pkgJson = Invoke-Tool $PluginSign @('package', '--key', $Key, '--dir', (Join-Path $Root 'package'), '--out', $zip) | ConvertFrom-Json
-$pkgCheck = Invoke-Tool $PluginSign @('check', '--package', $zip, '--key', $pub.Public, '--json')
+$pkgName = Get-PackageAssetName $ver
+$pkgFile = Join-Path $work $pkgName
+$pkgJson = Invoke-Tool $PluginSign @('package', '--key', $Key, '--dir', (Join-Path $Root 'package'), '--out', $pkgFile) | ConvertFrom-Json
+$pkgCheck = Invoke-Tool $PluginSign @('check', '--package', $pkgFile, '--key', $pub.Public, '--json')
 Write-Host "3. package $($pkgJson.size) bytes, check: $pkgCheck"
 
 # 4. the exe's size and hash
@@ -320,14 +321,14 @@ $base = "https://github.com/$Repo/releases/download/$Tag"
 $prev = Get-PreviousFeed $work $prevPublic
 $feed = New-Feed -Previous $prev -Plugin $PluginId -Version $ver -MinMeshDesk $MinMeshDesk `
     -Changes @("Endpoint health $ver") `
-    -Package @{ url = "$base/endpoint-health-$ver.zip"; size = $pkgJson.size; sha256 = $pkgJson.sha256 } `
+    -Package @{ url = "$base/$pkgName"; size = $pkgJson.size; sha256 = $pkgJson.sha256 } `
     -Helper @{ url = "$base/$ExeName"; size = $exeJson.size; sha256 = $exeJson.sha256 } `
     -Pins $pins
 $files = Sign-AndCheckFeed -Work $work -Feed $feed -Version $ver -Public $pub.Public
 Write-Host "5-7. feed sequence $($feed.sequence) signed and checked"
 
 # 8. publish: version release first, then the feed
-Publish-VersionRelease -ReleaseTag $Tag -Zip $zip
+Publish-VersionRelease -ReleaseTag $Tag -Package $pkgFile
 Save-PublishState -FeedPath $files.Feed -Sequence $feed.sequence -Pending
 Publish-Feed -FeedPath $files.Feed -SigPath $files.Sig -FirstTime (-not $script:FeedReleaseExists)
 Save-PublishState -FeedPath $files.Feed -Sequence $feed.sequence

@@ -5,9 +5,11 @@ Two keys are involved. Do not mix them up.
 | Key | Signs | Lives |
 | --- | --- | --- |
 | Code-signing certificate (Authenticode) | `endpoint-health.exe` | CI secrets `EH_SIGNING_PFX` (base64) and `EH_SIGNING_PASSWORD` |
-| Publisher key (Ed25519) | the package zip and `feed.json` | **Offline**, with the owner only. CI never sees it. |
+| Publisher key (Ed25519) | the package (`.meshdesk-plugin`) and `feed.json` | **Offline**, with the owner only. CI never sees it. |
 
 Its public half is `publisher_key_id` in `package/manifest.json`.
+
+The release workflow never passes the PFX password on a command line: it imports the PFX into the runner user's `Cert:\CurrentUser\My` (password as a SecureString), signs with `signtool sign /sha1 <thumbprint> /s My`, and removes the imported certificates and key afterwards. The PFX must hold exactly one certificate with a private key. If a certificate from the PFX is already in that store (for example left by a run that was killed), the Sign step fails rather than use or delete it; remove it by hand as the runner user with `Remove-Item Cert:\CurrentUser\My\<thumbprint> -DeleteKey` and rerun.
 
 ## Release flow
 
@@ -17,7 +19,7 @@ Its public half is `publisher_key_id` in `package/manifest.json`.
 
        pwsh scripts/publish.ps1 -Tag endpoint-health-v1.0.0 -Key <path\to\publisher.key> -PluginSign <path\to\plugin-sign.exe>
 
-   `-MinMeshDesk 0.1.N` sets the oldest MeshDesk that may take the update (default 0.1.126). No release may name an older MeshDesk than 0.1.126, the first with the endpoint picker (MeshDesk #254): `feed.psm1` raises every release below it, old ones included. The script checks the exe signature and pin, downloads the current feed and refuses to build on it unless its signature checks with the publisher key, builds and signs the package and `feed.json`, runs `plugin-sign check` (must exit 0), publishes the version release with `--latest=false`, then replaces `feed.json` and `feed.json.sig` on the fixed `endpoint-health-feed` release. A failure before that last step leaves the draft unpublished; a failed feed upload is covered under "If publish stops halfway".
+   `-MinMeshDesk 0.1.N` sets the oldest MeshDesk that may take the update (default 0.1.126). No release may name an older MeshDesk than 0.1.126, the first with the endpoint picker (MeshDesk #254): `feed.psm1` raises every release below it, old ones included. The script checks the exe signature and pin, downloads the current feed and refuses to build on it unless its signature checks with the publisher key, builds and signs the package and `feed.json`, runs `plugin-sign check` (must exit 0), uploads the package as `endpoint-health-<version>.meshdesk-plugin` (the suffix MeshDesk's "Choose package..." picker looks for; 1.0.0 went out as `.zip` and its feed entry keeps that URL), publishes the version release with `--latest=false`, then replaces `feed.json` and `feed.json.sig` on the fixed `endpoint-health-feed` release. A failure before that last step leaves the draft unpublished; a failed feed upload is covered under "If publish stops halfway".
 
    The very first publish, with no feed yet, needs `-FirstFeed`; it is refused once a feed exists. After a publisher-key rotation, add `-PreviousPublic <old public key>` once, so the current feed is checked with the key that signed it.
 
@@ -36,7 +38,9 @@ The `.json` and `.sig` uploads are not atomic (`feed.json` goes first). A client
 
 ## 30-day re-sign duty
 
-A feed `expires` at most 30 days ahead; after that every user sees "feed stale". Re-sign at least every 30 days, even with no new release (put a recurring reminder on the owner):
+A feed `expires` at most 30 days ahead; after that every user sees "feed stale". Re-sign at least every 30 days, even with no new release (put a recurring reminder on the owner). The owner's own calendar reminder is the primary safeguard. The daily `endpoint-health-feed-expiry` workflow is only a backstop: it opens an issue labelled `feed-expiry` when the live feed has 7 days or less left, has expired or cannot be read, and closes it once the feed is re-signed. It can miss: GitHub disables scheduled workflows after 60 days without repository activity, and it runs only while the self-hosted runner is online. It checks the expiry date only, not the feed's signature or integrity (`publish.ps1` verifies the signature when it builds on the feed).
+
+To re-sign:
 
     pwsh scripts/publish.ps1 -ResignOnly -Key <publisher.key> -PluginSign <plugin-sign.exe>
 
@@ -67,6 +71,6 @@ Until the real certificate exists, a test certificate from an internal test CA c
 
 The version release is published first, then the feed.
 
-- Version release published, feed not replaced: rerun the same `publish.ps1` command. The zip upload uses `--clobber`, so the rerun replaces it.
+- Version release published, feed not replaced: rerun the same `publish.ps1` command. The package upload uses `--clobber`, so the rerun replaces it.
 - Feed release `endpoint-health-feed` exists with no assets at all (the first publish stopped between create and upload): rerun with `-FirstFeed`. The script refuses `-FirstFeed` if the release has any asset or this machine has a publish record, because restarting at sequence 1 makes clients reject the feed as a rollback and drops earlier releases.
 - Feed upload failed: the script stops, keeps the signed and checked `feed.json` and `feed.json.sig` in its work folder, and prints the `gh release upload ... --clobber` command that finishes the job. Run that command; do not rerun the publish, because a half-replaced feed no longer verifies and the script refuses to build on it.

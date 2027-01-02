@@ -25,13 +25,14 @@ pub const KIND: &str = "endpoint";
 pub const CHECK: &str = "reachable";
 /// The kind's states; the first is the fallback the kit uses.
 const STATES: [&str; 4] = ["unknown", "up", "degraded", "down"];
-const REASONS: [&str; 6] = [
+const REASONS: [&str; 7] = [
     "dns-failed",
     "refused",
     "timed-out",
     "slow",
     "invalid-endpoint",
     "endpoint-limit",
+    "duplicate-endpoint",
 ];
 /// plugin-api's cap on a text field (`MAX_TEXT_FIELD`), which core puts in a
 /// text arg's contract.

@@ -120,6 +120,23 @@
           }
         ]
       }
+    },
+    "endpoint-added": {
+      "owner": "endpoint",
+      "root": {
+        "type": "column",
+        "children": [
+          {
+            "type": "label",
+            "text": "s.endpoint-added"
+          },
+          {
+            "type": "button",
+            "action": "dismiss-added",
+            "label": "s.dismiss"
+          }
+        ]
+      }
     }
   },
   "flows": {
@@ -450,6 +467,9 @@
           "to": "unknown",
           "effects": [
             {
+              "close": "endpoint-added"
+            },
+            {
               "show": "request-problem"
             }
           ]
@@ -465,6 +485,9 @@
           },
           "to": "up",
           "effects": [
+            {
+              "close": "endpoint-added"
+            },
             {
               "show": "request-problem"
             }
@@ -482,6 +505,9 @@
           "to": "degraded",
           "effects": [
             {
+              "close": "endpoint-added"
+            },
+            {
               "show": "request-problem"
             }
           ]
@@ -498,7 +524,86 @@
           "to": "down",
           "effects": [
             {
+              "close": "endpoint-added"
+            },
+            {
               "show": "request-problem"
+            }
+          ]
+        },
+        {
+          "id": "add-endpoint-succeeded-unknown",
+          "from": "unknown",
+          "on": {
+            "op": {
+              "id": "add-endpoint",
+              "status": "succeeded"
+            }
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "close": "request-problem"
+            },
+            {
+              "show": "endpoint-added"
+            }
+          ]
+        },
+        {
+          "id": "add-endpoint-succeeded-up",
+          "from": "up",
+          "on": {
+            "op": {
+              "id": "add-endpoint",
+              "status": "succeeded"
+            }
+          },
+          "to": "up",
+          "effects": [
+            {
+              "close": "request-problem"
+            },
+            {
+              "show": "endpoint-added"
+            }
+          ]
+        },
+        {
+          "id": "add-endpoint-succeeded-degraded",
+          "from": "degraded",
+          "on": {
+            "op": {
+              "id": "add-endpoint",
+              "status": "succeeded"
+            }
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "close": "request-problem"
+            },
+            {
+              "show": "endpoint-added"
+            }
+          ]
+        },
+        {
+          "id": "add-endpoint-succeeded-down",
+          "from": "down",
+          "on": {
+            "op": {
+              "id": "add-endpoint",
+              "status": "succeeded"
+            }
+          },
+          "to": "down",
+          "effects": [
+            {
+              "close": "request-problem"
+            },
+            {
+              "show": "endpoint-added"
             }
           ]
         },
@@ -683,6 +788,82 @@
           ]
         },
         {
+          "id": "dismiss-added-unknown",
+          "from": "unknown",
+          "on": {
+            "action": "dismiss-added"
+          },
+          "to": "unknown",
+          "effects": [
+            {
+              "close": "endpoint-added"
+            },
+            {
+              "clear": "name"
+            },
+            {
+              "clear": "address"
+            }
+          ]
+        },
+        {
+          "id": "dismiss-added-up",
+          "from": "up",
+          "on": {
+            "action": "dismiss-added"
+          },
+          "to": "up",
+          "effects": [
+            {
+              "close": "endpoint-added"
+            },
+            {
+              "clear": "name"
+            },
+            {
+              "clear": "address"
+            }
+          ]
+        },
+        {
+          "id": "dismiss-added-degraded",
+          "from": "degraded",
+          "on": {
+            "action": "dismiss-added"
+          },
+          "to": "degraded",
+          "effects": [
+            {
+              "close": "endpoint-added"
+            },
+            {
+              "clear": "name"
+            },
+            {
+              "clear": "address"
+            }
+          ]
+        },
+        {
+          "id": "dismiss-added-down",
+          "from": "down",
+          "on": {
+            "action": "dismiss-added"
+          },
+          "to": "down",
+          "effects": [
+            {
+              "close": "endpoint-added"
+            },
+            {
+              "clear": "name"
+            },
+            {
+              "clear": "address"
+            }
+          ]
+        },
+        {
           "id": "resource-unknown",
           "from": "*",
           "on": {
@@ -806,6 +987,11 @@
         "code": "endpoint-limit",
         "text": "s.r-endpoint-limit",
         "maps_to": "limit"
+      },
+      {
+        "code": "duplicate-endpoint",
+        "text": "s.r-duplicate-endpoint",
+        "maps_to": "conflict"
       }
     ],
     "checks": [
@@ -830,6 +1016,7 @@
     "s.add": "Add",
     "s.remove": "Remove",
     "s.request-problem": "The request did not complete: {op.reason}",
+    "s.endpoint-added": "Endpoint added. Use Choose endpoint to pick it.",
     "s.dismiss": "Dismiss",
     "s.op-refresh": "Refresh an endpoint",
     "s.op-add": "Add an endpoint",
@@ -845,6 +1032,7 @@
     "s.r-slow": "The endpoint answered slowly",
     "s.r-invalid-endpoint": "That endpoint is not valid",
     "s.r-endpoint-limit": "There are too many endpoints",
+    "s.r-duplicate-endpoint": "An endpoint with that name or address already exists",
     "s.check-reachable": "Endpoint is reachable"
   }
 }
